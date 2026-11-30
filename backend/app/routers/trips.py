@@ -6,7 +6,7 @@ from app import accounts_service as accounts
 from app import service
 from app.auth import require_admin
 from app.routers.deps import AccessDep, RepoDep, UserDep
-from app.schemas import CreateTripRequest, CreateTripResponse, ShareTokenResponse, TripView
+from app.schemas import CreateTripRequest, CreateTripResponse, PayoutIn, ShareTokenResponse, TripView
 
 router = APIRouter()
 
@@ -55,3 +55,11 @@ def rotate_share_token(access: AccessDep) -> ShareTokenResponse:
     """친구 링크를 다시 만든다. 예전 친구 링크는 바로 쓸 수 없게 된다."""
     require_admin(access.role)
     return ShareTokenResponse(share_token=service.rotate_share_token(access.repo, access.state))
+
+
+@router.patch("/trips/{trip_id}/payout", response_model=TripView)
+def update_payout(body: PayoutIn, access: AccessDep) -> TripView:
+    """받을 계좌와 토스 아이디를 바꾼다. 확정된 여행에서도 된다."""
+    require_admin(access.role)
+    service.update_payout(access.repo, access.state, body)
+    return service.build_view(access.state, access.role, access.my_member_id)

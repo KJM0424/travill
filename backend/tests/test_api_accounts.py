@@ -191,7 +191,7 @@ def test_pay_links(client):
         f"/api/trips/{trip_id}/expenses", headers=admin,
         json={"merchant_name": "편의점", "amount": 9000, "payer_member_id": ids["가람"]},
     ).json()
-    assert view["transfers"][0]["pay_links"] == {"toss": None}
+    assert view["transfers"][0]["pay_links"] == {"toss": None, "toss_me": None}
 
 
 # ---------- 초대와 contacts ----------

@@ -142,6 +142,10 @@ class TripRepo(Protocol):
         """송금 완료 시각을 적거나 지운다."""
         ...
 
+    def set_payout(self, trip_id: str, payout: dict[str, Any] | None) -> None:
+        """받을 계좌와 토스 아이디를 통째로 바꾼다."""
+        ...
+
     def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
         """친구 토큰의 해시를 바꾼다. 예전 친구 링크는 바로 쓸 수 없게 된다."""
         ...
