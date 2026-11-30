@@ -45,7 +45,38 @@
 | 알림 | `invited`, `finalized`, `reminder`, `sent`가 각각 받는 사람에게 생겼다 |
 | 친구 계정으로 확정 취소 | 403 `ADMIN_ONLY` |
 
-사람별 받을 계좌(잠금 403 `PAYOUT_LOCKED`, `payout_changed` 알림 포함)와 친구(등록, `friend_added` 알림, 친구 중에서 일행 고르기)의 전체 흐름은 배포 서버에서 아직 확인하지 못했다. 작업자가 로컬 서버와 가짜 데이터로 확인했다.
+사람별 받을 계좌와 친구의 흐름은 03:57에 컨트롤러가 배포 서버에서 계정 세 개로 확인했다.
+
+| 요청 | 결과 |
+|---|---|
+| 친구 등록 | 됐다 |
+| 친구로 일행을 골라 여행 만들기 | 됐다. 초대받은 계정의 내 여행과 알림에 나왔다 |
+| 확정 | 송금 두 건이 총무가 아닌 사람에게 갔다. `pay`에 그 사람의 계좌, 복사 글 `토스뱅크 100012345678 83000원`, `toss.me` 주소가 들어갔다 |
+| 남의 받을 계좌 바꾸기 | 403 `PAYOUT_LOCKED` |
+| 보냈어요 | 200 |
+| 계좌번호만 넣은 여행 만들기(04:41) | 422 `INVALID_REQUEST` |
+
+처음 보는 사람 관점의 검토 작업자가 실제 화면에서 알림 7종, 자동 갱신, 링크 다시 만들기 뒤 예전 토큰 404 등을 확인했다([`docs/review-first-look.md`](review-first-look.md)의 기능 확인 표).
+
+## 브라우저에서만 나는 문제
+
+로그인한 요청이 실제 브라우저에서 모두 CORS로 막혔다. 허용 헤더에 `authorization`이 빠져 있었다. 백엔드 테스트와 위의 curl 확인은 브라우저의 사전 요청(preflight)을 거치지 않아 통과했다. 시연 영상을 녹화하던 작업자가 실제 화면에서 찾았다. 사전 요청 테스트(`backend/tests/test_api_cors.py`)를 더하고 고쳤다(`1fc59f7`). 사전 요청은 아래처럼 볼 수 있다.
+
+```bash
+curl -s -i -X OPTIONS $B/api/me \
+  -H "Origin: https://travill.vercel.app" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: authorization" | grep -i "access-control-allow-headers"
+```
+
+응답의 허용 헤더에 `authorization`이 있어야 한다. 2026-12-01 05시 무렵 배포 서버에서 돌려 보니 200이고 `access-control-allow-headers: Accept, Accept-Language, Content-Language, Content-Type, authorization, content-type, x-trip-token`이었다.
+
+## 아직 확인하지 못한 것
+
+- 실제 폰: 카메라로 찍기, 공유 시트, 송금 앱 열기
+- 서버가 잠든 상태의 "서버를 깨우는 중이에요" 안내
+- Supabase 익명 키 0행
+- 브라우저 200% 확대와 실제 화면 낭독기
 
 ## 준비
 
