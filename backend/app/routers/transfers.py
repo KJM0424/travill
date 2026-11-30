@@ -13,4 +13,4 @@ router = APIRouter()
 def mark_sent(transfer_id: str, body: SentBody, access: AccessDep) -> TripView:
     """송금 완료를 표시하거나 지운다. 친구도 할 수 있다."""
     service.set_sent(access.repo, access.state, transfer_id, body.sent)
-    return service.build_view(access.reload(), access.role)
+    return service.build_view(access.state, access.role)

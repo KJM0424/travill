@@ -344,6 +344,12 @@ def check_can_upload(state: TripState) -> None:
     _ensure_room(state)
 
 
+def _add_row(repo: TripRepo, state: TripState, row: ExpenseRow) -> None:
+    # 쓰기와 같은 변경을 읽어 둔 행에도 반영한다. 응답을 만들려고 다시 읽지 않는다.
+    repo.add_expenses([row])
+    state.expenses.append(row)
+
+
 def add_receipt_expense(repo: TripRepo, state: TripState, receipt: Receipt, raw: bytes, hmac_key: str) -> None:
     """인식 결과로 결제를 만든다. 결제한 사람은 총무, 참여는 전원."""
     digest = hmac.new(hmac_key.encode(), raw, hashlib.sha256).hexdigest() if hmac_key else ""
@@ -355,25 +361,25 @@ def add_receipt_expense(repo: TripRepo, state: TripState, receipt: Receipt, raw:
             raise AppError(422, "NOT_RECEIPT", "영수증이 아닌 것 같아요. 다른 사진을 올려 주세요.")
         raise AppError(422, "FOREIGN_CURRENCY", "원화가 아닌 결제는 아직 넣을 수 없어요.")
     expense = expenses[0]
-    repo.add_expenses(
-        [
-            ExpenseRow(
-                id=_new_id(),
-                trip_id=state.trip.id,
-                source="ai",
-                merchant_name=expense.merchant_name[:MAX_MERCHANT_NAME],
-                merchant_address=expense.merchant_address,
-                paid_at=expense.paid_at,
-                time_known=expense.time_known,
-                amount=expense.amount,
-                category=expense.category,
-                payer_member_id=state.trip.leader_member_id,
-                excluded=False,
-                image_hash=digest or None,
-                warnings=expense.warnings,
-                participant_ids=_member_ids(state),
-            )
-        ]
+    _add_row(
+        repo,
+        state,
+        ExpenseRow(
+            id=_new_id(),
+            trip_id=state.trip.id,
+            source="ai",
+            merchant_name=expense.merchant_name[:MAX_MERCHANT_NAME],
+            merchant_address=expense.merchant_address,
+            paid_at=expense.paid_at,
+            time_known=expense.time_known,
+            amount=expense.amount,
+            category=expense.category,
+            payer_member_id=state.trip.leader_member_id,
+            excluded=False,
+            image_hash=digest or None,
+            warnings=expense.warnings,
+            participant_ids=_member_ids(state),
+        ),
     )
 
 
@@ -390,25 +396,25 @@ def add_expense(repo: TripRepo, state: TripState, req: ExpenseCreate) -> None:
             raise _invalid("함께한 사람을 1명 이상 골라 주세요.")
     _check_payer(members, req.payer_member_id)
     paid_at = _naive(req.paid_at)
-    repo.add_expenses(
-        [
-            ExpenseRow(
-                id=_new_id(),
-                trip_id=state.trip.id,
-                source="manual",
-                merchant_name=_merchant(req.merchant_name),
-                merchant_address=None,
-                paid_at=paid_at,
-                time_known=_time_known(paid_at, req.time_known),
-                amount=_amount(req.amount),
-                category=req.category,
-                payer_member_id=req.payer_member_id,
-                excluded=False,
-                image_hash=None,
-                warnings=[],
-                participant_ids=participants,
-            )
-        ]
+    _add_row(
+        repo,
+        state,
+        ExpenseRow(
+            id=_new_id(),
+            trip_id=state.trip.id,
+            source="manual",
+            merchant_name=_merchant(req.merchant_name),
+            merchant_address=None,
+            paid_at=paid_at,
+            time_known=_time_known(paid_at, req.time_known),
+            amount=_amount(req.amount),
+            category=req.category,
+            payer_member_id=req.payer_member_id,
+            excluded=False,
+            image_hash=None,
+            warnings=[],
+            participant_ids=participants,
+        ),
     )
 
 
@@ -446,13 +452,18 @@ def update_expense(repo: TripRepo, state: TripState, expense_id: str, req: Expen
         if not participants:
             raise _last_participant()
     repo.update_expense(state.trip.id, expense_id, fields, participants)
+    for key, value in fields.items():
+        setattr(current, key, value)
+    if participants is not None:
+        current.participant_ids = participants
 
 
 def delete_expense(repo: TripRepo, state: TripState, expense_id: str) -> None:
     """결제를 지운다."""
     _ensure_open(state)
-    _find_expense(state, expense_id)
+    expense = _find_expense(state, expense_id)
     repo.delete_expense(state.trip.id, expense_id)
+    state.expenses.remove(expense)
 
 
 def set_participant(repo: TripRepo, state: TripState, expense_id: str, member_id: str, joined: bool) -> None:
@@ -466,6 +477,8 @@ def set_participant(repo: TripRepo, state: TripState, expense_id: str, member_id
     if joined == (member_id in expense.participant_ids):
         return
     repo.set_participant(expense_id, member_id, joined)
+    others = [i for i in expense.participant_ids if i != member_id]
+    expense.participant_ids = [*others, member_id] if joined else others
 
 
 def _last_participant() -> AppError:
@@ -525,6 +538,7 @@ def finalize(repo: TripRepo, state: TripState) -> None:
         for t in plan_transfers(compute_balances(trip))
     ]
     repo.finalize(state.trip.id, rows)
+    state.transfers, state.trip.status = rows, "finalized"
 
 
 def reopen(repo: TripRepo, state: TripState) -> None:
@@ -532,6 +546,7 @@ def reopen(repo: TripRepo, state: TripState) -> None:
     if state.trip.status != "finalized":
         raise _not_finalized()
     repo.reopen(state.trip.id)
+    state.transfers, state.trip.status = [], "open"
 
 
 def set_sent(repo: TripRepo, state: TripState, transfer_id: str, sent: bool) -> None:
@@ -543,7 +558,15 @@ def set_sent(repo: TripRepo, state: TripState, transfer_id: str, sent: bool) -> 
         raise AppError(404, "TRANSFER_NOT_FOUND", "송금 내역을 찾을 수 없어요.")
     if sent and transfer.sent_at is not None:
         return
-    repo.set_sent(state.trip.id, transfer_id, datetime.now(UTC).replace(microsecond=0) if sent else None)
+    transfer.sent_at = datetime.now(UTC).replace(microsecond=0) if sent else None
+    repo.set_sent(state.trip.id, transfer_id, transfer.sent_at)
+
+
+def rotate_share_token(repo: TripRepo, state: TripState) -> str:
+    """친구 토큰을 새로 만든다. 예전 친구 링크는 바로 404가 된다. 원문은 이 반환값으로만 나간다."""
+    token = new_token()
+    repo.set_share_token_hash(state.trip.id, hash_token(token))
+    return token
 
 
 def _not_finalized() -> AppError:

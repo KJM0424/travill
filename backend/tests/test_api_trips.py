@@ -155,3 +155,34 @@ def test_supabase_repo_requires_env():
 def test_member_ids_helper(client):
     trip_id, admin, _ = new_trip(client)
     assert list(member_ids(client, trip_id, admin)) == ["가람", "나래", "다온"]
+
+
+def test_rotate_share_token(client):
+    trip_id, admin, member = new_trip(client)
+    response = client.post(f"/api/trips/{trip_id}/share-token", headers=admin)
+    assert response.status_code == 200
+    token = response.json()["share_token"]
+    assert set(response.json()) == {"share_token"}
+    new = {"x-trip-token": token}
+    assert client.get(f"/api/trips/{trip_id}", headers=new).json()["role"] == "member"
+    old = client.get(f"/api/trips/{trip_id}", headers=member)
+    assert (old.status_code, old.json()["error_code"]) == (404, "TRIP_NOT_FOUND")
+    assert client.get(f"/api/trips/{trip_id}", headers=admin).json()["role"] == "admin"
+    state = client.app.state.repo.get_state(trip_id)
+    assert token not in repr(state)
+    assert state.trip.share_token_hash == hash_token(token)
+
+
+def test_member_cannot_rotate_share_token(client):
+    trip_id, _, member = new_trip(client)
+    response = client.post(f"/api/trips/{trip_id}/share-token", headers=member)
+    assert (response.status_code, response.json()["error_code"]) == (403, "ADMIN_ONLY")
+    assert client.get(f"/api/trips/{trip_id}", headers=member).status_code == 200
+
+
+def test_rotate_share_token_on_demo_trip(client):
+    body = client.post("/api/demo-trip").json()
+    url = f"/api/trips/{body['trip_id']}"
+    response = client.post(f"{url}/share-token", headers={"x-trip-token": body["admin_token"]})
+    assert response.status_code == 200
+    assert client.get(url, headers={"x-trip-token": body["share_token"]}).status_code == 404

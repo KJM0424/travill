@@ -7,6 +7,7 @@ import secrets
 import time
 from functools import lru_cache
 
+from fastapi import BackgroundTasks
 from PIL import Image
 
 from app.config import Settings, get_settings
@@ -52,8 +53,18 @@ class _Rejected(Exception):
         self.error_code = error_code
 
 
-def recognize_upload(raw: bytes, *, trip_id: str, request_id: str, client_ip: str) -> Receipt:
-    """사진 한 장을 읽어 core.schema.Receipt를 돌려준다. 실패는 AppError로 낸다."""
+def recognize_upload(
+    raw: bytes,
+    *,
+    trip_id: str,
+    request_id: str,
+    client_ip: str,
+    background: BackgroundTasks | None = None,
+) -> Receipt:
+    """사진 한 장을 읽어 core.schema.Receipt를 돌려준다. 실패는 AppError로 낸다.
+
+    background를 주면 인식 기록 쓰기를 응답 뒤 작업으로 미룬다. 그 작업에는 지문과 숫자만 넘긴다.
+    """
     settings = get_settings()
     started = time.perf_counter()
     state: dict = {"image_hmac": None}
@@ -65,7 +76,9 @@ def recognize_upload(raw: bytes, *, trip_id: str, request_id: str, client_ip: st
         status_code, message = ERRORS[error_code]
         raise AppError(status_code, error_code, message) from None
     finally:
-        _record(settings, request_id, trip_id, len(raw), state["image_hmac"], error_code, started)
+        _record(
+            settings, request_id, trip_id, len(raw), state["image_hmac"], error_code, started, background
+        )
 
 
 def _recognize(
@@ -128,6 +141,7 @@ def _record(
     image_hmac: str | None,
     error_code: str | None,
     started: float,
+    background: BackgroundTasks | None = None,
 ) -> None:
     """인식 기록을 남긴다. 기록이 실패해도 결과에는 영향이 없다."""
     outcome = "ok" if error_code is None else OUTCOMES.get(error_code, "failed")
@@ -147,6 +161,13 @@ def _record(
         "recognition request_id=%s outcome=%s error_code=%s latency_ms=%d",
         request_id, outcome, error_code, row["latency_ms"],
     )
+    if background is not None:
+        background.add_task(_write_log, row, settings)
+    else:
+        _write_log(row, settings)
+
+
+def _write_log(row: dict, settings: Settings) -> None:
     try:
         audit.write(row, settings)
     except Exception as exc:  # noqa: BLE001
