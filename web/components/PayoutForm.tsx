@@ -3,10 +3,13 @@
 import { useState } from "react";
 import type { Payout } from "@/lib/api";
 import { BANKS } from "@/lib/banks";
-import { cleanTossId } from "@/lib/toss";
+import { payoutErrors, toPayout, type PayoutErrors } from "@/lib/payout";
 import { Button, Field, inputClass } from "./ui";
 
-/** 받을 계좌 입력(은행, 계좌번호, 예금주, 토스 아이디). 검사를 통과하면 onSave를 부른다. */
+/**
+ * 받을 계좌 입력(은행, 계좌번호, 예금주, 토스 아이디). 계좌번호를 적으면 은행과 예금주가 필수다.
+ * onSave는 실패하면 그 이유를, 성공하면 null을 돌려준다. 이유는 저장 버튼 위에 남는다.
+ */
 export default function PayoutForm({
   initial,
   submitLabel = "저장",
@@ -15,34 +18,47 @@ export default function PayoutForm({
 }: {
   initial: Payout | null | undefined;
   submitLabel?: string;
-  onSave: (payout: Payout) => Promise<boolean>;
+  onSave: (payout: Payout) => Promise<string | null>;
   note?: string;
 }) {
   const [bank, setBank] = useState(initial?.bank ?? "");
   const [account, setAccount] = useState(initial?.account_number ?? "");
   const [holder, setHolder] = useState(initial?.account_holder ?? "");
   const [tossId, setTossId] = useState(initial?.toss_id ?? "");
-  const [errors, setErrors] = useState<{ account?: string; toss?: string }>({});
+  const [errors, setErrors] = useState<PayoutErrors>({});
+  const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // 고치기 시작하면 서버가 거절한 이유는 지운다.
+  const edit = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    set(e.target.value);
+    setServerError(null);
+  };
 
   async function save() {
     if (busy) return;
-    const found: typeof errors = {};
-    const toss = cleanTossId(tossId);
-    if (account.trim() && !/^\d{8,16}$/.test(account.replace(/[\s-]/g, ""))) found.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
-    if (toss === null) found.toss = "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.";
-    if (!account.trim() && !toss) found.account = "계좌번호나 토스 아이디 중 하나는 적어 주세요.";
+    const input = { bank, account_number: account, account_holder: holder, toss_id: tossId };
+    const found = payoutErrors(input, { required: true });
     setErrors(found);
     if (Object.keys(found).length) return;
+    const payout = toPayout(input);
+    if (!payout) return;
     setBusy(true);
-    await onSave({ bank: bank.trim() || null, account_number: account.trim() || null, account_holder: holder.trim() || null, toss_id: toss || null });
+    setServerError(await onSave(payout));
     setBusy(false);
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <Field label="은행">
-        <input className={inputClass} list="payout-banks" value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
+      <Field label="은행" error={errors.bank}>
+        <input
+          className={inputClass}
+          list="payout-banks"
+          value={bank}
+          aria-invalid={Boolean(errors.bank)}
+          onChange={edit(setBank)}
+          placeholder="예: 카카오뱅크"
+        />
         <datalist id="payout-banks">
           {BANKS.map((b) => (
             <option key={b} value={b} />
@@ -55,12 +71,12 @@ export default function PayoutForm({
           inputMode="numeric"
           value={account}
           aria-invalid={Boolean(errors.account)}
-          onChange={(e) => setAccount(e.target.value)}
+          onChange={edit(setAccount)}
           placeholder="숫자와 -"
         />
       </Field>
-      <Field label="예금주">
-        <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
+      <Field label="예금주" error={errors.holder}>
+        <input className={inputClass} value={holder} aria-invalid={Boolean(errors.holder)} onChange={edit(setHolder)} />
       </Field>
       <Field label="토스 아이디 (선택)" hint="넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요." error={errors.toss}>
         <input
@@ -70,11 +86,16 @@ export default function PayoutForm({
           autoCorrect="off"
           spellCheck={false}
           aria-invalid={Boolean(errors.toss)}
-          onChange={(e) => setTossId(e.target.value)}
+          onChange={edit(setTossId)}
           placeholder="@아이디 또는 toss.me/아이디"
         />
       </Field>
       {note && <p className="text-[14px] text-ink-3">{note}</p>}
+      {serverError && (
+        <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-[15px] text-bad">
+          {serverError}
+        </p>
+      )}
       <Button className="w-full" busy={busy} onClick={save}>
         {submitLabel}
       </Button>

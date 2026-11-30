@@ -29,3 +29,17 @@ describe("splitWarnings", () => {
     expect(splitWarnings([])).toEqual({ server: [], notes: [] });
   });
 });
+
+describe("splitWarnings: 개발 용어", () => {
+  it("영문 식별자나 '필드'가 든 메모는 보이지 않아요", () => {
+    expect(
+      splitWarnings([
+        "total_amount로 사용함",
+        "paidAt 값을 비웠다",
+        "카드번호 필드에 포함하지 않았습니다",
+        "값이 null이라 비웠다",
+        "봉사료 3,000원이 포함된 금액이에요",
+      ]).notes,
+    ).toEqual(["봉사료 3,000원이 포함된 금액이에요"]);
+  });
+});

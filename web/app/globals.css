@@ -40,6 +40,8 @@
 
 html {
   background: var(--surface);
+  /* 하단 고정 바가 있을 때 키보드 포커스가 바에 가리지 않게 한다(바가 --bottom-bar를 알린다). */
+  scroll-padding-bottom: var(--bottom-bar, 0px);
 }
 
 body {
@@ -49,6 +51,8 @@ body {
   line-height: 1.6;
   letter-spacing: -0.01em;
   word-break: keep-all;
+  /* 띄어쓰기 없는 긴 이름도 칸을 넘치지 않고 줄을 바꾼다. */
+  overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
 }
 

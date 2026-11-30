@@ -17,10 +17,20 @@ function isServerWarning(text: string): boolean {
   return SERVER_WARNINGS.has(text) || SERVER_PATTERNS.some((p) => p.test(text));
 }
 
-/** 서버 경고와 AI 메모로 나눈다. 순서는 그대로 둔다. */
+// 인식기 내부 이야기가 든 메모(영문 식별자 total_amount·paidAt, "필드", null, JSON, 스키마)는 사용자에게 뜻이 없어 숨긴다.
+const DEV_TERMS = [/[A-Za-z]+_[A-Za-z_]+/, /\b[a-z]+[A-Z][A-Za-z]*\b/, /필드/, /\bnull\b/i, /\bJSON\b/i, /스키마/];
+
+function isDevNote(text: string): boolean {
+  return DEV_TERMS.some((p) => p.test(text));
+}
+
+/** 서버 경고와 AI 메모로 나눈다. 개발 용어가 든 메모는 버린다. 순서는 그대로 둔다. */
 export function splitWarnings(warnings: string[]): { server: string[]; notes: string[] } {
   const server: string[] = [];
   const notes: string[] = [];
-  for (const w of warnings) (isServerWarning(w) ? server : notes).push(w);
+  for (const w of warnings) {
+    if (isServerWarning(w)) server.push(w);
+    else if (!isDevNote(w)) notes.push(w);
+  }
   return { server, notes };
 }

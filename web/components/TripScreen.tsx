@@ -24,7 +24,9 @@ export interface TripCtx {
   apply: (next: TripView) => void;
   /** 자동 갱신을 멈춘다(시트를 열었거나 사진을 올리는 동안). 돌려받은 함수로 다시 켠다. */
   pause: () => () => void;
-  toast: (text: string, action?: ToastAction) => void;
+  toast: (text: string, action?: ToastAction, opts?: { error?: boolean }) => void;
+  /** run과 같지만 실패를 토스트로 띄우지 않고 그 이유를 돌려준다(시트 안에 남기는 오류용). 성공하면 null. */
+  runForSheet: (fn: (api: Api) => Promise<TripView | void>) => Promise<string | null>;
 }
 
 const REFRESH_MS = 5_000;
@@ -176,7 +178,7 @@ export default function TripScreen() {
       );
   }, [needsClaim, tripId, token, setView]);
 
-  const run = useCallback(
+  const runForSheet = useCallback(
     async (fn: (api: Api) => Promise<TripView | void>) => {
       const release = pause();
       try {
@@ -184,22 +186,30 @@ export default function TripScreen() {
         const next = await fn(api);
         if (next) setView(next);
         else setView(await api.getTrip(tripId, token ?? ""));
-        return true;
+        return null;
       } catch (e) {
-        show(message(e));
-        return false;
+        return message(e);
       } finally {
         release();
       }
     },
-    [tripId, token, show, pause, setView],
+    [tripId, token, pause, setView],
+  );
+
+  const run = useCallback(
+    async (fn: (api: Api) => Promise<TripView | void>) => {
+      const failed = await runForSheet(fn);
+      if (failed) show(failed, undefined, { error: true });
+      return failed === null;
+    },
+    [runForSheet, show],
   );
 
   if (token === null) return <Loading label="여행을 불러오는 중이에요" />;
   if (!token && !session) {
     return (
       <main className="px-5 pt-16">
-        <ErrorBox message="주소에 여행 열쇠가 없어요. 받은 링크를 그대로 열거나, 이 여행이 저장된 계정으로 로그인해 주세요." />
+        <ErrorBox message="링크가 완전하지 않아요. 받은 링크를 그대로 열거나, 이 여행이 저장된 계정으로 로그인해 주세요." />
         <div className="mt-4 flex gap-4">
           <Link href="/" className="inline-flex min-h-12 items-center text-accent">
             처음으로
@@ -237,7 +247,7 @@ export default function TripScreen() {
     const prev = viewRef.current;
     if (!prev || next.expenses.length >= prev.expenses.length) setView(next);
   };
-  const ctx: TripCtx = { view, tripId, token: token ?? "", run, reload, apply, pause, toast: show };
+  const ctx: TripCtx = { view, tripId, token: token ?? "", run, runForSheet, reload, apply, pause, toast: show };
   return (
     <>
       <header className="px-5 pt-3">

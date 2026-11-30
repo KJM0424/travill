@@ -32,6 +32,7 @@ import {
 } from "./settle";
 import { getSession, setSession } from "./session";
 import { cleanTossId, tossMeUrl } from "./toss";
+import { PAYOUT_INCOMPLETE } from "./payout";
 
 interface StoredTransfer {
   id: string;
@@ -182,6 +183,9 @@ function cleanPayout(input: Payout | null | undefined): Payout | null {
   if (!input || !(input.bank || input.account_number || input.account_holder || input.toss_id)) return null;
   const tossId = input.toss_id ? cleanTossId(input.toss_id) : "";
   if (tossId === null) fail(422, "INVALID_REQUEST", "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.");
+  // 계좌번호를 적었다면 은행과 예금주도 있어야 한다(백엔드와 같은 규칙).
+  if (input.account_number?.trim() && (!input.bank?.trim() || !input.account_holder?.trim()))
+    fail(422, "INVALID_REQUEST", PAYOUT_INCOMPLETE);
   return {
     bank: input.bank?.trim() || null,
     account_number: input.account_number ? cleanAccountNumber(input.account_number) : null,
@@ -540,7 +544,8 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       requireOpen(trip);
       if (trip.expenses.length >= MAX_EXPENSES) fail(409, "TOO_MANY_EXPENSES", "결제는 여행당 100건까지 넣을 수 있어요.");
       const merchant = body.merchant_name?.trim();
-      if (!merchant || !Number.isInteger(body.amount) || body.amount < 0) fail(422, "INVALID_REQUEST", INVALID);
+      if (!merchant || !Number.isInteger(body.amount) || body.amount < 0 || body.amount > 100_000_000)
+        fail(422, "INVALID_REQUEST", "금액은 0원에서 1억 원 사이로 적어 주세요.");
       const participants = body.participant_ids ?? trip.members.map((m) => m.id);
       checkMembers(trip, [body.payer_member_id, ...participants]);
       const paidAt = body.paid_at ?? null;
@@ -574,7 +579,8 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
         updated.merchant_name = m.slice(0, 80);
       }
       if (patch.amount !== undefined) {
-        if (!Number.isInteger(patch.amount) || patch.amount < 0) fail(422, "INVALID_REQUEST", INVALID);
+        if (!Number.isInteger(patch.amount) || patch.amount < 0 || patch.amount > 100_000_000)
+          fail(422, "INVALID_REQUEST", "금액은 0원에서 1억 원 사이로 적어 주세요.");
         updated.amount = patch.amount;
       }
       if (patch.paid_at !== undefined) updated.paid_at = patch.paid_at;

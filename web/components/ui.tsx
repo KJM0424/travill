@@ -62,11 +62,14 @@ export function BottomBar({ children }: { children: ReactNode }) {
     const observer = new ResizeObserver(() => {
       setHeight(el.offsetHeight + 24);
       root.style.setProperty("--toast-offset", `${el.offsetHeight + 12}px`);
+      // 키보드로 목록 끝까지 가도 포커스가 바에 가리지 않게 스크롤 여백을 둔다.
+      root.style.setProperty("--bottom-bar", `${el.offsetHeight + 16}px`);
     });
     observer.observe(el);
     return () => {
       observer.disconnect();
       root.style.removeProperty("--toast-offset");
+      root.style.removeProperty("--bottom-bar");
     };
   }, []);
   return (
@@ -79,7 +82,16 @@ export function BottomBar({ children }: { children: ReactNode }) {
   );
 }
 
-/** 아래에서 올라오는 시트. */
+// 열린 시트의 쌓인 순서. 시트 위에 확인 시트가 뜨면 맨 위 시트만 Tab과 Esc를 받는다.
+const sheetStack: symbol[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * 아래에서 올라오는 시트. 열려 있는 동안 포커스를 시트 안에 가두고(Tab, Shift+Tab 순환),
+ * 열 때 첫 입력(없으면 제목)으로, 닫을 때 연 버튼으로 포커스를 돌려준다. Esc로 닫는다.
+ */
 export function Sheet({
   title,
   onClose,
@@ -93,17 +105,48 @@ export function Sheet({
 }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const close = useRef(onClose);
   useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    const me = Symbol("sheet");
+    sheetStack.push(me);
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    panel.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const root = panel.current;
+    const firstField = root?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled])");
+    (firstField ?? heading.current)?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (sheetStack[sheetStack.length - 1] !== me) return;
+      if (e.key === "Escape") {
+        close.current();
+        return;
+      }
+      if (e.key !== "Tab" || !root) return;
+      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !root.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => {
+      sheetStack.splice(sheetStack.indexOf(me), 1);
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
+      if (opener?.isConnected) opener.focus();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center">
       <div aria-hidden className="anim-fade absolute inset-0 bg-black/40" onClick={onClose} />
@@ -112,14 +155,13 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        tabIndex={-1}
         className="anim-sheet relative flex max-h-[92dvh] w-full max-w-[520px] flex-col rounded-t-2xl bg-bg shadow-[0_-8px_32px_rgba(15,23,42,0.16)] outline-none"
       >
-        <div className="flex items-center justify-between px-5 pt-4 pb-2">
-          <h2 id={titleId} className="text-[17px] font-bold">
+        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">
+          <h2 id={titleId} ref={heading} tabIndex={-1} className="min-w-0 text-[17px] font-bold outline-none">
             {title}
           </h2>
-          <button type="button" onClick={onClose} className="-mr-2 min-h-11 px-2 text-[15px] text-ink-2">
+          <button type="button" onClick={onClose} className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] text-ink-2">
             닫기
           </button>
         </div>
@@ -129,6 +171,56 @@ export function Sheet({
         )}
       </div>
     </div>
+  );
+}
+
+/** 확인을 받는 작은 시트(브라우저 기본 확인 창 대신). */
+export function ConfirmSheet({
+  title,
+  body,
+  confirmLabel,
+  cancelLabel = "취소",
+  danger = false,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  body: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  /** 성공하면 true. true면 시트를 닫는다. */
+  onConfirm: () => Promise<boolean | void> | boolean | void;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet
+      title={title}
+      onClose={onClose}
+      footer={
+        <div className="flex gap-2">
+          <Button variant="secondary" className="flex-1" onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button
+            variant={danger ? "danger" : "primary"}
+            className="flex-1"
+            busy={busy}
+            onClick={async () => {
+              setBusy(true);
+              const ok = await onConfirm();
+              setBusy(false);
+              if (ok !== false) onClose();
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </div>
+      }
+    >
+      <div className="pt-1 pb-2 text-[15px] text-ink-2">{body}</div>
+    </Sheet>
   );
 }
 
@@ -230,7 +322,7 @@ export function Field({
 }
 
 export const inputClass =
-  "block min-h-12 w-full rounded-xl border border-line bg-bg px-3.5 text-[16px] text-ink outline-none placeholder:text-[#9aa1ab] focus:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20 aria-[invalid=true]:border-bad";
+  "block min-h-12 w-full rounded-xl border border-line bg-bg px-3.5 text-[16px] text-ink outline-none placeholder:text-ink-3 focus:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20 aria-[invalid=true]:border-bad";
 
 /** 눌러서 켜고 끄는 이름 칩. */
 export function Chip({
@@ -268,10 +360,11 @@ export interface ToastAction {
 export function useToast() {
   const [toast, setToast] = useState<{ text: string; action?: ToastAction; key: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const show = useCallback((text: string, action?: ToastAction) => {
+  // 되돌리기가 있거나 오류면 읽을 시간을 넉넉히(5초) 둔다.
+  const show = useCallback((text: string, action?: ToastAction, opts?: { error?: boolean }) => {
     setToast({ text, action, key: Date.now() });
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToast(null), action ? 5000 : 2200);
+    timer.current = setTimeout(() => setToast(null), action || opts?.error ? 5000 : 2200);
   }, []);
   useEffect(
     () => () => {
@@ -286,7 +379,7 @@ export function useToast() {
         role="status"
         className="anim-sheet pointer-events-auto flex min-h-12 w-full max-w-[488px] items-center justify-between gap-3 rounded-xl bg-[#262b33] pl-4 pr-2 text-[15px] text-white shadow-[0_8px_24px_rgba(15,23,42,0.24)]"
       >
-        <span className="py-3">{toast.text}</span>
+        <span className="min-w-0 py-3">{toast.text}</span>
         {toast.action && (
           <button
             type="button"

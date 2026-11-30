@@ -7,8 +7,8 @@ import { ApiError, getApi } from "@/lib/api";
 import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
-import { useSession } from "@/lib/account";
-import { cleanTossId } from "@/lib/toss";
+import { useMe, useSession } from "@/lib/account";
+import { payoutErrors, toPayout } from "@/lib/payout";
 import { BottomBar, Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
 
 const STEP_TITLES = ["어떤 여행인가요?", "누구와 함께했나요?", "누가 돈을 받나요?"] as const;
@@ -28,7 +28,7 @@ const noSubscribe = () => () => {};
 // 오늘 날짜는 브라우저에서만 읽는다(빌드 때 미리 그리는 화면에는 넣지 않는다).
 const todaySnapshot = () => daysAgo(0);
 
-type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account" | "toss", string>>;
+type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account" | "toss" | "bank" | "holder", string>>;
 
 export default function NewTrip() {
   const router = useRouter();
@@ -51,6 +51,36 @@ export default function NewTrip() {
   const [account, setAccount] = useState("");
   const [tossId, setTossId] = useState("");
   const [holder, setHolder] = useState("");
+  // 총무가 나면 내 정보의 받을 계좌를 미리 채운다. 총무를 다른 사람으로 바꾸면 비운다.
+  const { me } = useMe();
+  const [prefilled, setPrefilled] = useState(false);
+
+  function payoutInput() {
+    return { bank, account_number: account, account_holder: holder, toss_id: tossId };
+  }
+
+  function fillLeaderPayout(next: string) {
+    const mine = me?.user.payout;
+    const empty = !bank.trim() && !account.trim() && !holder.trim() && !tossId.trim();
+    if (next === meName && mine && empty) {
+      setBank(mine.bank ?? "");
+      setAccount(mine.account_number ?? "");
+      setHolder(mine.account_holder ?? "");
+      setTossId(mine.toss_id ?? "");
+      setPrefilled(true);
+    } else if (next !== meName && prefilled) {
+      setBank("");
+      setAccount("");
+      setHolder("");
+      setTossId("");
+      setPrefilled(false);
+    }
+  }
+
+  function chooseLeader(next: string) {
+    setLeader(next);
+    fillLeaderPayout(next);
+  }
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -138,11 +168,9 @@ export default function NewTrip() {
       if (draft.trim() && !members.includes(draft.trim())) return { member: "적은 이름을 추가하려면 엔터를 눌러 주세요." };
       return members.length < 2 ? { member: "함께한 사람을 2명 이상 넣어 주세요." } : {};
     }
-    const e: Errors = {};
+    // 총무 계좌는 선택이지만, 계좌번호를 적었다면 은행과 예금주도 필요하다.
+    const e: Errors = { ...payoutErrors(payoutInput(), { required: false }) };
     if (!leader) e.leader = "총무를 골라 주세요.";
-    const digits = account.replace(/[\s-]/g, "");
-    if (account.trim() && !/^\d{8,16}$/.test(digits)) e.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
-    if (cleanTossId(tossId) === null) e.toss = "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.";
     return e;
   }
 
@@ -152,14 +180,13 @@ export default function NewTrip() {
     setErrors(found);
     if (Object.keys(found).length) return;
     if (step === 0) prefillMe();
+    if (step === 1 && leader) fillLeaderPayout(leader);
     if (step < 2) return setStep(step + 1);
 
     setBusy(true);
     setServerError(null);
     try {
       const api = await getApi();
-      const toss = cleanTossId(tossId) || null;
-      const hasPayout = bank.trim() || account.trim() || holder.trim() || toss;
       const res = await api.createTrip({
         name: name.trim(),
         start_date: start,
@@ -170,17 +197,11 @@ export default function NewTrip() {
         ...(session && Object.keys(picked).some((n) => members.includes(n))
           ? { member_users: Object.fromEntries(Object.entries(picked).filter(([n]) => members.includes(n))) }
           : {}),
-        payout: hasPayout
-          ? {
-              bank: bank.trim() || null,
-              account_number: account.trim() || null,
-              account_holder: holder.trim() || null,
-              toss_id: toss,
-            }
-          : null,
+        payout: toPayout(payoutInput()),
       });
       saveTrip({ ...res, name: name.trim() });
-      router.push(tripPath(res.trip_id, res.admin_token));
+      // 뒤로 가기로 빈 만들기 화면이 나와 같은 여행을 또 만들지 않게 기록을 바꾼다.
+      router.replace(tripPath(res.trip_id, res.admin_token));
     } catch (err) {
       setServerError(err instanceof ApiError ? err.message : "여행을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       setBusy(false);
@@ -322,7 +343,7 @@ export default function NewTrip() {
               <legend className="mb-1.5 text-[14px] font-semibold text-ink-2">총무</legend>
               <div className="flex flex-wrap gap-2">
                 {members.map((m) => (
-                  <Chip key={m} selected={leader === m} onClick={() => setLeader(m)}>
+                  <Chip key={m} selected={leader === m} onClick={() => chooseLeader(m)}>
                     {m}
                     {m === meName && <MeTag />}
                   </Chip>
@@ -334,8 +355,16 @@ export default function NewTrip() {
               <p className="font-semibold">총무 계좌 <span className="font-normal text-ink-3">(선택)</span></p>
               <p className="mt-0.5 text-[15px] text-ink-2">친구들이 보낼 돈과 함께 이 계좌를 보게 돼요.</p>
             </div>
-            <Field label="은행">
-              <input className={inputClass} list="banks" value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
+            {prefilled && <p className="text-[14px] text-ink-2">내 정보의 받을 계좌를 채웠어요. 고쳐도 돼요.</p>}
+            <Field label="은행" error={errors.bank}>
+              <input
+                className={inputClass}
+                list="banks"
+                value={bank}
+                aria-invalid={Boolean(errors.bank)}
+                onChange={(e) => setBank(e.target.value)}
+                placeholder="예: 카카오뱅크"
+              />
               <datalist id="banks">
                 {BANKS.map((b) => (
                   <option key={b} value={b} />
@@ -352,8 +381,8 @@ export default function NewTrip() {
                 placeholder="숫자와 -"
               />
             </Field>
-            <Field label="예금주">
-              <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
+            <Field label="예금주" error={errors.holder}>
+              <input className={inputClass} value={holder} aria-invalid={Boolean(errors.holder)} onChange={(e) => setHolder(e.target.value)} />
             </Field>
             <Field
               label="토스 아이디 (선택)"
@@ -390,6 +419,16 @@ export default function NewTrip() {
 }
 
 function MeTag() {
+  // 화면 낭독기가 "지원, 나"로 읽게 쉼표를 숨겨 둔다.
+  return (
+    <>
+      <span className="sr-only">, </span>
+      <MeBadge />
+    </>
+  );
+}
+
+function MeBadge() {
   return <span className="ml-1.5 rounded bg-accent-soft px-1.5 py-px text-[12px] font-semibold text-accent">나</span>;
 }
 
@@ -400,5 +439,14 @@ interface Candidate {
 }
 
 function FriendTag() {
+  return (
+    <>
+      <span className="sr-only">, </span>
+      <FriendBadge />
+    </>
+  );
+}
+
+function FriendBadge() {
   return <span className="ml-1.5 rounded bg-ok-soft px-1.5 py-px text-[12px] font-semibold text-ok">친구</span>;
 }
