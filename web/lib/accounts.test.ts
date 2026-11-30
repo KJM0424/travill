@@ -163,3 +163,33 @@ describe("fake: 계정", () => {
     await expect(api.getTrip(t.trip_id, "")).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("받을 계좌와 토스 아이디", () => {
+  it("http: PATCH payout으로 보내요", async () => {
+    const fetchMock = vi.fn(async () => json(200, {}));
+    const api = createHttpApi("http://x", fetchMock as unknown as typeof fetch);
+    const payout = { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원", toss_id: "jiwon" };
+    await api.updatePayout("t", "k", payout);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/api/trips/t/payout");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual(payout);
+  });
+
+  it("fake: 토스 아이디가 있으면 송금에 toss_me가 붙고 고칠 수 있어요", async () => {
+    const api = createFakeApi(memoryStore(), { delayMs: 0 });
+    const t = await api.createTrip({ ...body, payout: { ...body.payout!, toss_id: "@jiwon" } });
+    let v = await api.getTrip(t.trip_id, t.admin_token);
+    expect(v.trip.payout?.toss_id).toBe("jiwon");
+    v = await api.addExpense(t.trip_id, t.admin_token, { merchant_name: "숙소", amount: 90000, payer_member_id: v.trip.leader_member_id });
+    expect(v.transfers.every((x) => x.pay_links?.toss_me === "https://toss.me/jiwon")).toBe(true);
+
+    v = await api.updatePayout(t.trip_id, t.admin_token, { bank: "토스뱅크", account_number: "1000-1234-5678", account_holder: "김지원", toss_id: null });
+    expect(v.trip.payout).toMatchObject({ bank: "토스뱅크", toss_id: null });
+    expect(v.transfers[0].pay_links?.toss_me).toBeNull();
+    await expect(api.updatePayout(t.trip_id, t.share_token, v.trip.payout!)).rejects.toMatchObject({ status: 403 });
+    await expect(
+      api.updatePayout(t.trip_id, t.admin_token, { ...v.trip.payout!, toss_id: "아이디 공백" }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+});

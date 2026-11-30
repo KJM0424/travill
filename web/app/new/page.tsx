@@ -7,6 +7,7 @@ import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
 import { useSession } from "@/lib/account";
+import { cleanTossId } from "@/lib/toss";
 import { BottomBar, Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
 
 const STEP_TITLES = ["어떤 여행인가요?", "누구와 함께했나요?", "누가 돈을 받나요?"] as const;
@@ -26,7 +27,7 @@ const noSubscribe = () => () => {};
 // 오늘 날짜는 브라우저에서만 읽는다(빌드 때 미리 그리는 화면에는 넣지 않는다).
 const todaySnapshot = () => daysAgo(0);
 
-type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account", string>>;
+type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account" | "toss", string>>;
 
 export default function NewTrip() {
   const router = useRouter();
@@ -47,6 +48,7 @@ export default function NewTrip() {
   const [leader, setLeader] = useState("");
   const [bank, setBank] = useState("");
   const [account, setAccount] = useState("");
+  const [tossId, setTossId] = useState("");
   const [holder, setHolder] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
@@ -96,6 +98,7 @@ export default function NewTrip() {
     if (!leader) e.leader = "총무를 골라 주세요.";
     const digits = account.replace(/[\s-]/g, "");
     if (account.trim() && !/^\d{8,16}$/.test(digits)) e.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
+    if (cleanTossId(tossId) === null) e.toss = "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.";
     return e;
   }
 
@@ -111,7 +114,8 @@ export default function NewTrip() {
     setServerError(null);
     try {
       const api = await getApi();
-      const hasPayout = bank.trim() || account.trim() || holder.trim();
+      const toss = cleanTossId(tossId) || null;
+      const hasPayout = bank.trim() || account.trim() || holder.trim() || toss;
       const res = await api.createTrip({
         name: name.trim(),
         start_date: start,
@@ -120,7 +124,12 @@ export default function NewTrip() {
         leader,
         ...(meName && members.includes(meName) ? { me: meName } : {}),
         payout: hasPayout
-          ? { bank: bank.trim() || null, account_number: account.trim() || null, account_holder: holder.trim() || null }
+          ? {
+              bank: bank.trim() || null,
+              account_number: account.trim() || null,
+              account_holder: holder.trim() || null,
+              toss_id: toss,
+            }
           : null,
       });
       saveTrip({ ...res, name: name.trim() });
@@ -274,6 +283,22 @@ export default function NewTrip() {
             </Field>
             <Field label="예금주">
               <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
+            </Field>
+            <Field
+              label="토스 아이디 (선택)"
+              hint="토스 앱의 내 토스아이디예요. 넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요."
+              error={errors.toss}
+            >
+              <input
+                className={inputClass}
+                value={tossId}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={Boolean(errors.toss)}
+                onChange={(e) => setTossId(e.target.value)}
+                placeholder="@아이디 또는 toss.me/아이디"
+              />
             </Field>
           </>
         )}
