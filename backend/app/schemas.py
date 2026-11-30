@@ -33,6 +33,10 @@ class CreateTripResponse(BaseModel):
     share_token: str
 
 
+class ShareTokenResponse(BaseModel):
+    share_token: str
+
+
 class ExpenseCreate(_Request):
     merchant_name: str
     amount: int

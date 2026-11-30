@@ -31,8 +31,10 @@ def calls(monkeypatch):
     calls = Calls()
     result = {"receipt": receipt()}
 
-    def fake(raw: bytes, *, trip_id: str, request_id: str, client_ip: str) -> Receipt:
-        calls.append({"raw": raw, "trip_id": trip_id, "request_id": request_id, "client_ip": client_ip})
+    def fake(raw: bytes, *, trip_id: str, request_id: str, client_ip: str, background=None) -> Receipt:
+        calls.append(
+            {"raw": raw, "trip_id": trip_id, "request_id": request_id, "client_ip": client_ip, "background": background}
+        )
         value = result["receipt"]
         if isinstance(value, Exception):
             raise value
@@ -159,3 +161,13 @@ def test_client_ip_uses_last_forwarded_value(client, calls):
     trip_id, admin, _ = new_trip(client)
     upload(client, trip_id, {**admin, "x-forwarded-for": "1.1.1.1, 2.2.2.2"})
     assert calls[0]["client_ip"] == "2.2.2.2"
+
+
+def test_wrong_token_beats_size_error(client, calls):
+    trip_id, _, _ = new_trip(client)
+    big = b"x" * (10 * 1024 * 1024 + 100 * 1024)
+    response = upload(client, trip_id, {"x-trip-token": "wrong"}, data=big)
+    assert (response.status_code, response.json()["error_code"]) == (404, "TRIP_NOT_FOUND")
+    response = upload(client, trip_id, {"x-trip-token": "wrong"})
+    assert response.status_code == 404
+    assert calls == []

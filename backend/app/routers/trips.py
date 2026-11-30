@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from app import service
 from app.auth import require_admin
 from app.routers.deps import AccessDep, RepoDep
-from app.schemas import CreateTripRequest, CreateTripResponse, TripView
+from app.schemas import CreateTripRequest, CreateTripResponse, ShareTokenResponse, TripView
 
 router = APIRouter()
 
@@ -33,7 +33,7 @@ def finalize(access: AccessDep) -> TripView:
     """정산을 확정한다."""
     require_admin(access.role)
     service.finalize(access.repo, access.state)
-    return service.build_view(access.reload(), access.role)
+    return service.build_view(access.state, access.role)
 
 
 @router.post("/trips/{trip_id}/reopen", response_model=TripView)
@@ -41,4 +41,11 @@ def reopen(access: AccessDep) -> TripView:
     """확정을 취소한다."""
     require_admin(access.role)
     service.reopen(access.repo, access.state)
-    return service.build_view(access.reload(), access.role)
+    return service.build_view(access.state, access.role)
+
+
+@router.post("/trips/{trip_id}/share-token", response_model=ShareTokenResponse)
+def rotate_share_token(access: AccessDep) -> ShareTokenResponse:
+    """친구 링크를 다시 만든다. 예전 친구 링크는 바로 쓸 수 없게 된다."""
+    require_admin(access.role)
+    return ShareTokenResponse(share_token=service.rotate_share_token(access.repo, access.state))

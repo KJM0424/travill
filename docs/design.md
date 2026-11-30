@@ -79,7 +79,7 @@ backend/
   eval/              정답표, 생성 영수증 13장, 측정 스크립트
   tests/
 web/                 Next.js (App Router, TypeScript)
-supabase/001_init.sql
+supabase/001_init.sql, 002_add_expenses.sql
 ```
 
 ## 5. 권한: 링크가 곧 권한
@@ -104,6 +104,7 @@ supabase/001_init.sql
 
 - 모든 테이블에 RLS를 켜고 정책을 만들지 않는다. 외래 키는 `on delete cascade`.
 - 확정(`finalize`)은 `transfers`를 지우고 새로 넣은 뒤 `status`를 바꾼다. 한 번에 일어나야 하므로 SQL 함수 `finalize_trip(trip_id uuid, rows jsonb)`를 만들어 RPC로 부른다. `reopen_trip(trip_id uuid)`도 같다.
+- 결제와 참여자는 SQL 함수 `add_expenses(rows jsonb)`(`supabase/002_add_expenses.sql`)로 한 번에 넣는다. 함수가 없으면 백엔드가 두 번에 나눠 넣는다.
 
 ## 7. API 계약
 
@@ -127,6 +128,7 @@ supabase/001_init.sql
 | `POST /api/trips/{trip_id}/finalize` | admin | 정산 확정 |
 | `POST /api/trips/{trip_id}/reopen` | admin | 확정 취소(송금 표시도 지워진다) |
 | `POST /api/trips/{trip_id}/transfers/{transfer_id}/sent` | 둘 다 | `{"sent": true}` |
+| `POST /api/trips/{trip_id}/share-token` | admin | 친구 링크 다시 만들기. 200 `{"share_token": "…"}`. 예전 친구 링크는 바로 404가 된다. 예시 여행에서도 된다 |
 
 상태 규칙
 - `status`가 `finalized`이면 결제와 참여를 바꾸는 요청은 409 `TRIP_FINALIZED`.
@@ -202,11 +204,12 @@ supabase/001_init.sql
 `app/recognition/service.py`가 내놓는 함수 하나를 라우터가 부른다.
 
 ```python
-def recognize_upload(raw: bytes, *, trip_id: str, request_id: str, client_ip: str) -> Receipt:
+def recognize_upload(raw: bytes, *, trip_id: str, request_id: str, client_ip: str,
+                     background: BackgroundTasks | None = None) -> Receipt:
     """사진 한 장을 읽어 core.schema.Receipt를 돌려준다. 실패는 AppError로 낸다."""
 ```
 
-순서: 크기 검사 → 요청 제한 → `core.image_utils.normalize_image`(EXIF 제거, 축소) → 인식기 호출 → 결과 검사(`not_receipt`, 통화, 금액) → 인식 기록(응답 뒤 작업이 아니라 호출 안에서, 실패해도 결과는 돌려준다).
+순서: 크기 검사 → 요청 제한 → `core.image_utils.normalize_image`(EXIF 제거, 축소) → 인식기 호출 → 결과 검사(`not_receipt`, 통화, 금액) → 인식 기록(라우터가 `background`를 주면 응답 뒤 작업으로 쓴다. 그 작업에는 지문과 숫자만 넘긴다. 실패해도 결과는 돌려준다).
 
 - 인식기: `core/recognizer/claude.py`를 새로 만든다. `Recognizer` 프로토콜을 따른다. Anthropic SDK의 `messages.parse`에 사진과 프롬프트를 주고 `Receipt` 스키마로 받는다. 모델 `claude-haiku-5-5`(환경 변수로 바꿀 수 있음), thinking 끔, 재시도 0, 시간제한 20초. `RECOGNIZER=claude|gemini|mock`, 기본 `claude`. 구현 전에 `claude-api` 스킬을 읽는다.
 - 프롬프트는 `prompts/v1.md`, `v2.md`를 그대로 쓴다. 기본 `v2`.

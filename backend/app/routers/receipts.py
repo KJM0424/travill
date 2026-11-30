@@ -1,15 +1,19 @@
 """영수증 사진 한 장을 읽어 결제를 만든다. 사진은 메모리에서만 다룬다."""
 
-from fastapi import APIRouter, Request
+import asyncio
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Header, Request
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.concurrency import run_in_threadpool
 
 from app import service
-from app.auth import require_admin
+from app.auth import Role, require_admin, resolve
 from app.errors import AppError
 from app.recognition import service as recognition
-from app.routers.deps import AccessDep, SettingsDep
+from app.repo.base import TripState
+from app.routers.deps import RepoDep, SettingsDep
 from app.schemas import TripView
 
 router = APIRouter()
@@ -62,19 +66,41 @@ def _client_ip(request: Request) -> str:
 
 
 @router.post("/trips/{trip_id}/receipts", status_code=201, response_model=TripView)
-async def upload_receipt(request: Request, access: AccessDep, settings: SettingsDep) -> TripView:
+async def upload_receipt(
+    trip_id: str,
+    request: Request,
+    repo: RepoDep,
+    settings: SettingsDep,
+    background: BackgroundTasks,
+    x_trip_token: Annotated[str | None, Header()] = None,
+) -> TripView:
     """사진을 읽어 결제를 만든다. 결제한 사람은 총무, 참여는 전원."""
-    require_admin(access.role)
-    service.check_can_upload(access.state)
-    raw = await read_image(request)
+    # 여행 읽기(Supabase 왕복)와 사진 받기는 서로 기다릴 필요가 없어 동시에 한다.
+    # 인식기는 권한과 상태를 확인한 뒤에만 부른다.
+    access = asyncio.ensure_future(run_in_threadpool(resolve, repo, trip_id, x_trip_token))
+    try:
+        raw = await read_image(request)
+    except AppError:
+        await _check_access(access)  # 토큰이 틀렸으면 크기 오류보다 404가 먼저다.
+        raise
+    except BaseException:
+        access.cancel()
+        raise
+    role, state = await _check_access(access)
     receipt = await run_in_threadpool(
         recognition.recognize_upload,
         raw,
-        trip_id=access.state.trip.id,
+        trip_id=state.trip.id,
         request_id=request.state.request_id,
         client_ip=_client_ip(request),
+        background=background,
     )
-    await run_in_threadpool(
-        service.add_receipt_expense, access.repo, access.state, receipt, raw, settings.log_hmac_key
-    )
-    return service.build_view(await run_in_threadpool(access.reload), access.role)
+    await run_in_threadpool(service.add_receipt_expense, repo, state, receipt, raw, settings.log_hmac_key)
+    return service.build_view(state, role)
+
+
+async def _check_access(access: "asyncio.Future[tuple[Role, TripState]]") -> tuple[Role, TripState]:
+    role, state = await access
+    require_admin(role)
+    service.check_can_upload(state)
+    return role, state
