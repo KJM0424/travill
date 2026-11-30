@@ -44,10 +44,18 @@ export default function MemberView({ ctx }: { ctx: TripCtx }) {
               <button
                 type="button"
                 onClick={() => choose(m.id)}
-                className="flex min-h-14 w-full items-center justify-between text-left text-[17px] font-medium active:bg-surface"
+                className="flex min-h-14 w-full items-center justify-between gap-3 text-left text-[17px] font-medium active:bg-surface"
               >
-                {m.name}
-                <span className="text-[15px] font-normal text-accent">{m.linked ? "연결됨" : "고르기"}</span>
+                <span className="min-w-0">
+                  {m.name}
+                  {m.id === view.trip.leader_member_id && (
+                    <>
+                      <span className="sr-only">, </span>
+                      <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>
+                    </>
+                  )}
+                </span>
+                <span className="shrink-0 text-[15px] font-normal text-accent">{m.linked ? "연결됨" : "고르기"}</span>
               </button>
             </li>
           ))}
@@ -141,12 +149,12 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
 
   return (
     <div className="px-5 pt-6">
-      <div className="flex items-center justify-between">
-        <p className="text-[15px] text-ink-2">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 text-[15px] text-ink-2">
           <span className="font-semibold text-ink">{name.get(me)}</span>님의 정산
         </p>
         {onChangeMe && (
-          <button type="button" onClick={onChangeMe} className="-mr-2 min-h-11 px-2 text-[15px] text-accent">
+          <button type="button" onClick={onChangeMe} className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] text-accent">
             이름 바꾸기
           </button>
         )}
@@ -266,11 +274,11 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
           <ul className="mt-2">
             {incoming.map((t) => (
               <li key={t.id ?? t.from_member_id} className="flex items-center justify-between gap-3 border-b border-line py-3">
-                <div>
+                <div className="min-w-0">
                   <p className="font-semibold">{name.get(t.from_member_id)}님이</p>
                   <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
                 </div>
-                <p className="font-bold tabular-nums">{won(t.amount)}</p>
+                <p className="shrink-0 font-bold tabular-nums">{won(t.amount)}</p>
               </li>
             ))}
           </ul>

@@ -33,7 +33,8 @@ export default function Home() {
   // 로그인했어도 계정에 저장되지 않은, 이 기기에서 만든 여행은 따로 보여 준다.
   const known = new Set(me?.trips.map((t) => t.trip_id) ?? []);
   const deviceOnly = session ? (me ? local.filter((t) => !known.has(t.trip_id)) : []) : local;
-  const firstTrip = Boolean(session && me && me.trips.length === 0);
+  // 이 기기에서 만든 여행이 있으면 "첫 여행"이 아니다.
+  const firstTrip = Boolean(session && me && me.trips.length === 0 && deviceOnly.length === 0);
 
   return (
     <main className="px-5 pt-3">

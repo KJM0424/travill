@@ -316,9 +316,9 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
           {view.balances.map((b) => (
             <li key={b.member_id} className="border-b border-line py-3">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="font-semibold">{name.get(b.member_id)}</span>
+                <span className="min-w-0 font-semibold">{name.get(b.member_id)}</span>
                 <span
-                  className={`text-[15px] font-semibold tabular-nums ${b.diff > 0 ? "text-accent" : b.diff < 0 ? "text-bad" : "text-ink-3"}`}
+                  className={`shrink-0 whitespace-nowrap text-[15px] font-semibold tabular-nums ${b.diff > 0 ? "text-accent" : b.diff < 0 ? "text-bad" : "text-ink-3"}`}
                 >
                   {b.diff > 0 ? `받을 돈 ${won(b.diff)}` : b.diff < 0 ? `보낼 돈 ${won(-b.diff)}` : "주고받을 돈 없음"}
                 </span>
@@ -380,6 +380,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
 
 function ShareTab({ ctx }: { ctx: TripCtx }) {
   const { view, tripId, token, toast } = ctx;
+  const session = useSession();
   // 친구 토큰은 TripView에 없어 여행을 만든 브라우저에만 남는다. 다른 기기에서는 새로 만든다.
   const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
   const saved = raw ? findSavedTrip(tripId) : undefined;
@@ -468,7 +469,11 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
       {token && (
         <section className="mt-12 border-t border-line pt-4">
           <h3 className="text-[15px] font-semibold">총무 링크</h3>
-          <p className="mt-0.5 text-[14px] text-ink-3">이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
+          <p className="mt-0.5 text-[14px] text-ink-3">
+            {session && view.trip.owned
+              ? "이 여행은 내 계정에 저장돼 있어요. 다른 기기에서도 로그인하면 열 수 있어요."
+              : "이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요."}
+          </p>
           <button
             type="button"
             onClick={() => copy(tripUrl(tripId, token), "총무 링크를 복사했어요")}

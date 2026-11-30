@@ -123,13 +123,13 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
               </button>
             )}
           </div>
-          {uploading && <p className="text-[14px] text-ink-3">한 장에 10~20초쯤 걸려요. 다 읽은 결제는 아래 목록에 바로 나타나요.</p>}
+          {uploading && <p className="text-[14px] text-ink-2">한 장에 10~20초쯤 걸려요. 다 읽은 결제는 아래 목록에 바로 나타나요.</p>}
           <ul className="mt-2">
             {uploads.map((u) => (
               <li key={u.key} className="flex flex-wrap items-start justify-between gap-x-3 border-t border-line py-2.5 text-[15px] first:border-t-0">
                 <span className="min-w-0 flex-1 truncate text-ink-2">{u.name}</span>
                 <span className="flex shrink-0 items-center gap-1.5 text-right">
-                  {u.status === "waiting" && <span className="text-ink-3">기다리는 중</span>}
+                  {u.status === "waiting" && <span className="text-ink-2">기다리는 중</span>}
                   {u.status === "reading" && (
                     <span className="flex items-center gap-1.5 text-accent">
                       <Spinner />
@@ -201,7 +201,7 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
             <section key={day || "none"} aria-label={day ? dayLabel(day) : "날짜 모름"}>
               <h3 className="flex justify-between bg-surface px-5 py-1.5 text-[14px] font-semibold text-ink-2">
                 <span>{day ? dayLabel(day) : "날짜 모름"}</span>
-                <span className="font-normal tabular-nums text-ink-3">
+                <span className="font-normal tabular-nums text-ink-2">
                   {won(items.filter((e) => !e.excluded).reduce((s, e) => s + e.amount, 0))}
                 </span>
               </h3>
@@ -229,21 +229,21 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
               {left > 0 ? `읽는 중, ${left}장 남음` : "정리하는 중"}
             </Button>
           ) : (
-            <div className="flex gap-2">
+            // 좁은 화면(320px)에서는 넘치는 버튼이 다음 줄로 내려가 잘리지 않는다.
+            <div className="flex flex-wrap gap-2">
               {touch && (
-                <Button className="flex-1 whitespace-nowrap px-3 text-[15px]" onClick={() => cameraInput.current?.click()}>
+                <Button className="flex-auto whitespace-nowrap px-3 text-[15px]" onClick={() => cameraInput.current?.click()}>
                   카메라로 찍기
                 </Button>
               )}
               <Button
                 variant={touch ? "secondary" : "primary"}
-                className={touch ? "flex-1 whitespace-nowrap px-3 text-[15px]" : "flex-1"}
-               
+                className={touch ? "flex-auto whitespace-nowrap px-3 text-[15px]" : "flex-[2_1_auto]"}
                 onClick={() => fileInput.current?.click()}
               >
                 {touch ? "사진 고르기" : "영수증 올리기"}
               </Button>
-              <Button variant="secondary" className="shrink-0 whitespace-nowrap px-3 text-[15px]" onClick={() => setEditing({ mode: "add" })}>
+              <Button variant="secondary" className="flex-auto whitespace-nowrap px-3 text-[15px]" onClick={() => setEditing({ mode: "add" })}>
                 직접 추가
               </Button>
             </div>
