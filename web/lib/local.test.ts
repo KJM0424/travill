@@ -16,11 +16,13 @@ beforeEach(() => {
 });
 
 describe("saveTrip", () => {
-  it("예시 여행은 가장 최근 하나만 기억해요", () => {
+  it("예전에 저장된 예시 여행은 목록에서 빼요", () => {
     saveTrip({ trip_id: "a", name: "부산", admin_token: "x", share_token: "y" });
-    saveTrip({ trip_id: "d1", name: "예시 여행", admin_token: "x", share_token: "y", demo: true });
-    saveTrip({ trip_id: "d2", name: "예시 여행", admin_token: "x", share_token: "y", demo: true });
-    expect(savedTrips().map((t) => t.trip_id)).toEqual(["d2", "a"]);
+    store.set(
+      "travill.admin-trips",
+      JSON.stringify([{ trip_id: "d1", name: "예시 여행", admin_token: "x", share_token: "y", demo: true }, ...savedTrips()]),
+    );
+    expect(savedTrips().map((t) => t.trip_id)).toEqual(["a"]);
   });
 
   it("같은 여행을 다시 저장하면 친구 토큰을 바꿔요", () => {

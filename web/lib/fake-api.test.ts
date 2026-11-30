@@ -50,18 +50,6 @@ describe("fake api: 여행과 권한", () => {
     });
     await expect(api.createTrip({ ...body, members: ["지원"] })).rejects.toMatchObject({ status: 422 });
   });
-
-  it("예시 여행에는 결제가 있고 사진은 올릴 수 없어요", async () => {
-    const t = await api.createDemoTrip();
-    const view = await api.getTrip(t.trip_id, t.admin_token);
-    expect(view.trip.is_demo).toBe(true);
-    expect(view.expenses.length).toBeGreaterThan(3);
-    const file = new File([new Uint8Array([1])], "r.jpg", { type: "image/jpeg" });
-    await expect(api.uploadReceipt(t.trip_id, t.admin_token, file)).rejects.toMatchObject({
-      status: 403,
-      errorCode: "DEMO_READ_ONLY_UPLOAD",
-    });
-  });
 });
 
 describe("fake api: 결제", () => {

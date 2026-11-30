@@ -234,7 +234,6 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
         name: saved?.name ?? view.trip.name,
         admin_token: token,
         share_token,
-        demo: saved?.demo ?? view.trip.is_demo,
       });
       toast(shareToken ? "새 친구 링크를 만들었어요. 친구들에게 다시 보내 주세요." : "친구 링크를 만들었어요");
     } catch (e) {

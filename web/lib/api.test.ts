@@ -30,7 +30,7 @@ describe("createHttpApi", () => {
       throw new TypeError("fail");
     });
     const api = createHttpApi("http://x", fetchMock as unknown as typeof fetch);
-    const err = await api.createDemoTrip().catch((e) => e);
+    const err = await api.getTrip("t", "k").catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.message).toBe(NETWORK_ERROR_MESSAGE);
   });

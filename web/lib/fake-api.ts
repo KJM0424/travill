@@ -230,18 +230,6 @@ function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView
   };
 }
 
-const DEMO_EXPENSES: [string, string, boolean, number, Expense["category"], number, number[]][] = [
-  ["바다뷰 펜션", "2026-11-20T00:00:00", false, 180000, "lodging", 0, [0, 1, 2]],
-  ["공항 렌터카", "2026-11-20T10:05:00", true, 120000, "transport", 0, [0, 1, 2]],
-  ["고기국수집", "2026-11-20T12:31:00", true, 40500, "food", 1, [0, 1, 2]],
-  ["해안 카페", "2026-11-20T15:42:00", true, 18500, "cafe", 1, [0, 1]],
-  ["하나로마트", "2026-11-20T18:05:00", true, 24480, "shopping", 2, [0, 1, 2]],
-  ["생선구이 식당", "2026-11-21T19:20:00", true, 96000, "food", 2, [0, 1, 2]],
-  ["편의점", "2026-11-21T22:47:00", true, 8700, "shopping", 1, [0, 1, 2]],
-  ["우도 배표", "2026-11-22T13:00:00", true, 16500, "transport", 0, [0, 1, 2]],
-  ["주유소", "2026-11-22T17:40:00", true, 52000, "transport", 0, [0, 1, 2]],
-];
-
 interface Options {
   /** 네트워크처럼 보이게 기다리는 시간. 테스트에서는 0. */
   delayMs?: number;
@@ -351,7 +339,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     if (ids.some((id) => !known.has(id))) fail(422, "INVALID_REQUEST", INVALID);
   }
 
-  async function insertTrip(body: CreateTripRequest, isDemo: boolean): Promise<{ res: CreateTripResponse; trip: StoredTrip }> {
+  async function insertTrip(body: CreateTripRequest): Promise<{ res: CreateTripResponse; trip: StoredTrip }> {
     const clean = validateTrip(body);
     const members = clean.members.map((name) => ({ id: crypto.randomUUID(), name }));
     const res: CreateTripResponse = {
@@ -366,7 +354,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       end_date: clean.end_date,
       leader_member_id: members[clean.members.indexOf(clean.leader)].id,
       status: "open",
-      is_demo: isDemo,
+      is_demo: false,
       payout: clean.payout ?? null,
       admin_token_hash: await sha256(res.admin_token),
       share_token_hash: await sha256(res.share_token),
@@ -407,44 +395,13 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     async createTrip(body) {
       await wait();
       const uid = await currentUser();
-      const { res, trip } = await insertTrip(body, false);
+      const { res, trip } = await insertTrip(body);
       if (uid) {
         trip.owner_user_id = uid;
         // me가 일행에 있으면 그 일행을, 없으면 총무 일행을 내 계정에 묶는다.
         const mine = trip.members.find((m) => m.name === body.me?.trim())?.id ?? trip.leader_member_id;
         trip.members = trip.members.map((m) => (m.id === mine ? { ...m, user_id: uid } : m));
       }
-      save(store.load(), trip);
-      return res;
-    },
-
-    async createDemoTrip() {
-      await wait();
-      const { res, trip } = await insertTrip(
-        {
-          name: "제주 2박 3일 (예시)",
-          start_date: "2026-11-20",
-          end_date: "2026-11-22",
-          members: ["지원", "민수", "하늘"],
-          leader: "지원",
-          payout: { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원" },
-        },
-        true,
-      );
-      trip.expenses = DEMO_EXPENSES.map(([merchant, paidAt, timeKnown, amount, category, payer, who]) => ({
-        id: crypto.randomUUID(),
-        source: "ai",
-        merchant_name: merchant,
-        merchant_address: null,
-        paid_at: paidAt,
-        time_known: timeKnown,
-        amount,
-        category,
-        payer_member_id: trip.members[payer].id,
-        participant_ids: who.map((i) => trip.members[i].id),
-        excluded: false,
-        warnings: [],
-      }));
       save(store.load(), trip);
       return res;
     },
@@ -456,7 +413,6 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
     async uploadReceipt(tripId, token, file) {
       const { trip: before } = await admin(tripId, token);
-      if (before.is_demo) fail(403, "DEMO_READ_ONLY_UPLOAD", "예시 여행에는 사진을 올릴 수 없어요. 직접 추가해 주세요.");
       requireOpen(before);
       if (file.size > MAX_IMAGE_BYTES) fail(413, "IMAGE_TOO_LARGE", "사진이 너무 커요. 10MB 이하로 올려 주세요.");
       if (!IMAGE_TYPES.includes(file.type)) fail(415, "UNSUPPORTED_IMAGE", "읽을 수 없는 사진이에요. JPEG, PNG, WebP, HEIC를 올려 주세요.");
