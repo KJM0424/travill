@@ -179,3 +179,27 @@ def test_supabase_account_queries():
     rec.requests.clear()
     repo.notifications("u1")
     assert "trips(name)" in rec.requests[0].url.params["select"]
+
+
+def test_supabase_create_trip_links_me_with_same_keys():
+    fake = FakePostgrest()
+    sent: list[list[dict]] = []
+    original = fake._post_members
+
+    def capture(params, body):
+        sent.append(body)
+        return original(params, body)
+
+    fake._post_members = capture
+    repo = SupabaseRepo("https://fake.supabase.co", "k", transport=fake.transport())
+    client = TestClient(create_app(Settings(_env_file=None, repo="memory"), repo, MemoryAuth()))
+    session = client.app.state.auth.signup("narae@example.com", "password-1", "나래")
+    bearer = {"Authorization": f"Bearer {session.access_token}"}
+    created = client.post("/api/trips", json={**TRIP, "me": "나래"}, headers=bearer)
+    assert created.status_code == 201
+    [rows] = sent
+    assert len({frozenset(r) for r in rows}) == 1  # 한 번에 넣는 행들의 키가 모두 같다.
+    assert {r["name"]: r["user_id"] for r in rows} == {"가람": None, "나래": session.user.id, "다온": None}
+    view = client.get(f"/api/trips/{created.json()['trip_id']}", headers=bearer).json()
+    assert view["trip"]["owned"] is True and view["role"] == "admin"
+    assert view["my_member_id"] == next(m["id"] for m in view["members"] if m["name"] == "나래")

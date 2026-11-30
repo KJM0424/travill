@@ -92,7 +92,13 @@ def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | Non
         )
     except ValidationError as exc:
         raise _invalid(_safe_core_message(exc)) from None
-    return _insert_trip(repo, trip, payout, is_demo=False, owner_user_id=owner_user_id)
+    linked = trip.leader
+    if owner_user_id and req.me is not None:
+        # 만든 사람이 총무가 아닐 수도 있다. 고른 일행을 만든 계정에 묶는다.
+        linked = req.me.strip()
+        if linked not in trip.members:
+            raise _invalid()
+    return _insert_trip(repo, trip, payout, is_demo=False, owner_user_id=owner_user_id, linked_name=linked)
 
 
 def create_demo_trip(repo: TripRepo) -> CreateTripResponse:
@@ -124,14 +130,20 @@ def to_prepaid(trip: Trip) -> Trip:
 
 
 def _insert_trip(
-    repo: TripRepo, trip: Trip, payout: dict[str, Any] | None, *, is_demo: bool, owner_user_id: str | None = None
+    repo: TripRepo,
+    trip: Trip,
+    payout: dict[str, Any] | None,
+    *,
+    is_demo: bool,
+    owner_user_id: str | None = None,
+    linked_name: str | None = None,
 ) -> CreateTripResponse:
     trip_id = _new_id()
     members = [MemberRow(_new_id(), trip_id, n, i) for i, n in enumerate(trip.members)]
     ids = {m.name: m.id for m in members}
     if owner_user_id:
-        # 주인으로 기록하고 총무 일행을 그 계정에 묶는다.
-        members[trip.members.index(trip.leader)].user_id = owner_user_id
+        # 주인으로 기록하고 만든 사람의 일행(없으면 총무 일행)을 그 계정에 묶는다.
+        members[trip.members.index(linked_name or trip.leader)].user_id = owner_user_id
     admin_token, share_token = new_token(), new_token()
     repo.create_trip(
         TripRow(

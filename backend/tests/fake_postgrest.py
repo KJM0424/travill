@@ -62,6 +62,9 @@ class FakePostgrest:
         }
         return httpx.Response(200, json=[row])
 
+    def _get_profiles(self, params, _):
+        return httpx.Response(200, json=[])
+
     # --- 쓰기
     def _post_trips(self, _, body):
         if not self.accounts and "owner_user_id" in body:
