@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -23,6 +24,7 @@ from app.schemas import (
     ExpenseOut,
     ExpensePatch,
     MemberOut,
+    PayoutIn,
     PayoutOut,
     TransferOut,
     TripOut,
@@ -38,6 +40,7 @@ DEMO_TRIP_PATH = Path(__file__).resolve().parents[1] / "eval" / "demo_trip.json"
 MIN_MEMBERS, MAX_MEMBERS = 2, 12
 MAX_EXPENSES = 100
 MAX_AMOUNT = 100_000_000
+TOSS_ID = re.compile(r"[a-z0-9._-]{2,30}")
 MAX_TRIP_NAME, MAX_MEMBER_NAME, MAX_MERCHANT_NAME, MAX_PAYOUT_FIELD = 50, 20, 80, 40
 CHECK_INPUT = "입력을 확인해 주세요."
 # core가 내는 사유 중 입력이 섞이지 않는 고정 문장. 나머지는 CHECK_INPUT으로 바꾼다.
@@ -192,12 +195,40 @@ def _clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
     cleaned = {k: (v.strip() or None) if isinstance(v, str) else None for k, v in payout.items()}
     if any(v and len(v) > MAX_PAYOUT_FIELD for v in cleaned.values()):
         raise _invalid(f"계좌 정보는 {MAX_PAYOUT_FIELD}자까지 적을 수 있어요.")
+    if cleaned.get("toss_id"):
+        cleaned["toss_id"] = clean_toss_id(cleaned["toss_id"])
     if cleaned.get("account_number"):
         try:
             cleaned["account_number"] = clean_account_number(cleaned["account_number"])
         except ValueError:
             raise _invalid(ACCOUNT_NUMBER_ERROR) from None
     return cleaned if any(cleaned.values()) else None
+
+
+def clean_toss_id(value: str) -> str:
+    """토스 아이디. 맨 앞의 @, toss.me/, https://toss.me/를 떼고 소문자로 바꾼다."""
+    value = value.strip()
+    for prefix in ("https://toss.me/", "http://toss.me/", "toss.me/", "@"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix) :]
+            break
+    value = value.strip().lower()
+    if not TOSS_ID.fullmatch(value):
+        raise _invalid("토스 아이디를 확인해 주세요.")
+    return value
+
+
+def toss_me_url(payout: dict[str, Any] | None) -> str | None:
+    """토스 아이디 주소. 카카오톡 메시지 안에서도 눌리는 https 주소다."""
+    toss_id = (payout or {}).get("toss_id")
+    return f"https://toss.me/{toss_id}" if toss_id else None
+
+
+def update_payout(repo: TripRepo, state: TripState, req: PayoutIn) -> None:
+    """받을 계좌와 토스 아이디를 통째로 바꾼다. 확정된 여행에서도 된다(금액과 무관하다)."""
+    payout = _clean_payout(req.model_dump())
+    repo.set_payout(state.trip.id, payout)
+    state.trip.payout = payout
 
 
 def _safe_core_message(exc: ValidationError) -> str:
@@ -215,7 +246,12 @@ def to_core_trip(state: TripState) -> Trip:
     """저장된 행을 core.schema.Trip으로 바꾼다. 결제의 expense_id는 행 id다."""
     names = {m.id: m.name for m in state.members}
     leader = names[state.trip.leader_member_id]
-    payout = {leader: PayoutInfo(**state.trip.payout)} if state.trip.payout else {}
+    payout = (
+        # core의 송금 메시지가 토스 주소를 한 줄로 넣도록 toss_link에 토스 아이디 주소를 준다.
+        {leader: PayoutInfo(**state.trip.payout, toss_link=toss_me_url(state.trip.payout))}
+        if state.trip.payout
+        else {}
+    )
     return Trip.model_construct(
         name=state.trip.name,
         members=[m.name for m in state.members],
@@ -317,7 +353,10 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
                 amount=amount,
                 sent_at=sent_at,
                 message=_message(trip, names, sender, receiver, amount),
-                pay_links={"toss": toss_link(state, receiver, amount)},
+                pay_links={
+                    "toss": toss_link(state, receiver, amount),
+                    "toss_me": toss_me_url(state.trip.payout) if receiver == state.trip.leader_member_id else None,
+                },
             )
             for tid, sender, receiver, amount, sent_at in transfers
         ],

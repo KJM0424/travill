@@ -90,7 +90,11 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 `transfers[].pay_links`: `{"toss": "supertoss://send?amount=28000&bank=카카오뱅크&accountNo=3333012345678&origin=qr"}` 또는 `{"toss": null}`.
 
 - 받는 사람의 계좌(지금은 총무의 `payout`)가 있을 때만 만든다. 은행 이름과 계좌번호(숫자만)를 URL 인코딩한다.
-- **이 주소 형식은 공식 문서로 확인하지 못했다.** 화면에서는 폰에서만 버튼을 보이고, "토스가 열리지 않으면 계좌를 복사해 주세요"를 함께 둔다. 계좌 복사와 메시지 복사는 그대로 둔다.
+- `payout`에 선택 필드 `toss_id`(토스 아이디)를 둔다. 여행 만들기 요청과 `TripView.trip.payout` 양쪽에 있다. 앞뒤 공백과 맨 앞의 `@`, `toss.me/`, `https://toss.me/`를 떼고 소문자로 바꾼 뒤 `^[a-z0-9._-]{2,30}$`여야 한다. 아니면 422 `INVALID_REQUEST`("토스 아이디를 확인해 주세요."). `trips.payout` jsonb 안에 들어가므로 SQL 변경은 없다.
+- `pay_links`는 `{"toss": …, "toss_me": …}`이다. `toss_me`는 받는 사람(지금은 총무)의 `toss_id`가 있으면 `https://toss.me/{id}`, 없으면 `null`. 카카오톡 메시지 안에서는 https 주소만 눌리므로 메시지와 공유에는 `toss_me`를 쓴다. `toss`(supertoss://)는 그대로 둔다.
+- `transfers[].message`에도 `toss_id`가 있으면 마지막 줄에 `토스: https://toss.me/{id}`가 붙는다(계좌 줄 다음).
+- `PATCH /api/trips/{trip_id}/payout` (admin): 본문은 payout 전체 `{"bank","account_number","account_holder","toss_id"}`(모두 선택, 빠진 칸은 지워진다). 확정된 여행에서도 바꿀 수 있다(계좌는 금액에 영향이 없다). 응답 `TripView`. 이미 만든 여행에 토스 아이디를 나중에 넣는 데 쓴다.
+- **supertoss 주소 형식은 공식 문서로 확인하지 못했다.** 화면에서는 폰에서만 버튼을 보이고, "토스가 열리지 않으면 계좌를 복사해 주세요"를 함께 둔다. 계좌 복사와 메시지 복사는 그대로 둔다.
 
 ## 5. 데이터 (`supabase/003_accounts.sql`, 더하기만)
 

@@ -93,6 +93,11 @@ class MemoryRepo:
             self._transfers[trip_id] = []
             self._trips[trip_id].status = "open"
 
+    def set_payout(self, trip_id: str, payout: dict[str, Any] | None) -> None:
+        """받을 계좌와 토스 아이디."""
+        with self._lock:
+            self._trips[trip_id].payout = copy.deepcopy(payout)
+
     def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
         """친구 토큰의 해시를 바꾼다."""
         with self._lock:

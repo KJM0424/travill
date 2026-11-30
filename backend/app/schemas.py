@@ -16,6 +16,7 @@ class PayoutIn(_Request):
     bank: str | None = None
     account_number: str | None = None
     account_holder: str | None = None
+    toss_id: str | None = None
 
 
 class CreateTripRequest(_Request):
@@ -71,6 +72,7 @@ class PayoutOut(BaseModel):
     bank: str | None = None
     account_number: str | None = None
     account_holder: str | None = None
+    toss_id: str | None = None
 
 
 class TripOut(BaseModel):
@@ -120,7 +122,7 @@ class TransferOut(BaseModel):
     amount: int
     sent_at: datetime | None
     message: str
-    pay_links: dict[str, str | None] = {"toss": None}
+    pay_links: dict[str, str | None] = {"toss": None, "toss_me": None}
 
 
 class TripView(BaseModel):

@@ -219,6 +219,10 @@ class SupabaseRepo:
             json={"sent_at": sent_at.isoformat() if sent_at else None},
         )
 
+    def set_payout(self, trip_id: str, payout: dict[str, Any] | None) -> None:
+        """받을 계좌와 토스 아이디. trips.payout jsonb를 통째로 바꾼다."""
+        self._call("PATCH", "/trips", params={"id": f"eq.{trip_id}"}, json={"payout": payout})
+
     def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
         """친구 토큰의 해시를 바꾼다."""
         self._call("PATCH", "/trips", params={"id": f"eq.{trip_id}"}, json={"share_token_hash": share_token_hash})
