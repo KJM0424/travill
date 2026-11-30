@@ -92,7 +92,12 @@ class SupabaseRepo:
         """여행과 사람을 만든다. 사람 넣기가 실패하면 여행도 지운다."""
         self._call("POST", "/trips", json=_trip_json(trip))
         try:
-            self._call("POST", "/members", json=[_member_json(m) for m in members])
+            rows = [_member_json(m) for m in members]
+            # PostgREST는 한 번에 넣는 행들의 키가 모두 같아야 한다(다르면 400).
+            # 한 명이라도 계정에 묶였으면 나머지에도 user_id를 null로 채운다.
+            if any("user_id" in row for row in rows):
+                rows = [{"user_id": None, **row} for row in rows]
+            self._call("POST", "/members", json=rows)
         except RepoError:
             self._try_delete("/trips", {"id": f"eq.{trip.id}"})
             raise
