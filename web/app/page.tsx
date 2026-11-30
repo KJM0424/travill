@@ -8,6 +8,7 @@ import { savedTrips, savedTripsRaw, subscribeLocal } from "@/lib/local";
 import { BottomBar } from "@/components/ui";
 import AccountBadge from "@/components/AccountBadge";
 import MyHome from "@/components/MyHome";
+import HeroImage from "@/components/HeroImage";
 import { useMe } from "@/lib/account";
 
 const STEPS = [
@@ -51,6 +52,7 @@ export default function Home() {
           <h1 className="mt-10 text-[24px] font-bold leading-[1.4]">
             여행에서 쓴 돈, 영수증만 올리면 누가 얼마 보낼지 정리해 드려요
           </h1>
+          <HeroImage className="mt-8" />
           <ol className="mt-10 border-t border-line">
             {STEPS.map(([title, body], i) => (
               <li key={title} className="flex gap-4 border-b border-line py-4">
