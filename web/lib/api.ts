@@ -35,6 +35,19 @@ export interface Member {
   name: string;
   /** 계정에 묶였는지(계정 기능, docs/design-accounts.md 3장). */
   linked?: boolean;
+  /** 이 사람이 받을 계좌. 없으면 null(백엔드가 아직 주지 않으면 undefined). */
+  payout?: Payout | null;
+}
+
+/** 송금 한 건을 바로 보내는 데 필요한 것. 받는 사람의 계좌가 없으면 null. */
+export interface Pay {
+  bank: string | null;
+  /** 숫자만 */
+  account_number: string | null;
+  account_holder: string | null;
+  toss_me: string | null;
+  /** "{은행} {계좌번호} {금액}원" 또는 "{금액}원" */
+  copy_text: string;
 }
 
 export interface Expense {
@@ -67,6 +80,7 @@ export interface Transfer {
   sent_at: string | null;
   message: string;
   pay_links?: { toss: string | null; toss_me?: string | null };
+  pay?: Pay | null;
 }
 
 export interface TripView {
@@ -96,6 +110,8 @@ export interface User {
   id: string;
   email: string;
   display_name: string;
+  /** 계정의 기본 받을 계좌 */
+  payout?: Payout | null;
 }
 
 export interface Session {
@@ -192,6 +208,10 @@ export interface Api {
   rotateShareToken(tripId: string, token: string): Promise<{ share_token: string }>;
   /** 받을 계좌(은행, 계좌번호, 예금주, 토스 아이디)를 통째로 바꾼다. */
   updatePayout(tripId: string, token: string, payout: Payout): Promise<TripView>;
+  /** 일행 한 명의 받을 계좌를 바꾼다(null이면 지운다). 총무와 일행 모두 할 수 있다. */
+  setMemberPayout(tripId: string, token: string, memberId: string, payout: Payout | null): Promise<TripView>;
+  /** 계정의 기본 받을 계좌 */
+  setMyPayout(payout: Payout | null): Promise<Me>;
   /** 잠든 서버를 미리 깨운다(GET /health). 결과는 쓰지 않는다. */
   wake(): Promise<void>;
 
@@ -359,6 +379,9 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
       }),
     rotateShareToken: (id, token) => request("POST", `${trip(id)}/share-token`, { token }),
     updatePayout: (id, token, payout) => request("PATCH", `${trip(id)}/payout`, { token, json: payout }),
+    setMemberPayout: (id, token, memberId, payout) =>
+      request("PUT", `${trip(id)}/members/${encodeURIComponent(memberId)}/payout`, { token, json: payout ?? {} }),
+    setMyPayout: (payout) => request("PUT", "/api/me/payout", { json: payout ?? {} }),
     signup: async (body) => {
       const session = await request<Session>("POST", "/api/auth/signup", { json: body, anonymous: true, wakes: true });
       setSession(session);
