@@ -152,5 +152,60 @@
       "paid_at": "2026-10-12T13:00",
       "total_amount": 16500
     }
+  },
+  {
+    "file": "photo/p01.png",
+    "source": "photo",
+    "kind": "food",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "돌담흑돼지 애월점",
+      "paid_at": "2026-11-21T18:42",
+      "total_amount": 74000
+    }
+  },
+  {
+    "file": "photo/p02.png",
+    "source": "photo",
+    "kind": "cafe",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "바당커피",
+      "paid_at": "2026-11-22T10:15",
+      "total_amount": 23500
+    }
+  },
+  {
+    "file": "photo/p03.png",
+    "source": "photo",
+    "kind": "shopping",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "한라편의점 서귀포중앙점",
+      "paid_at": "2026-11-22T23:08",
+      "total_amount": 21500
+    }
+  },
+  {
+    "file": "photo/p04.png",
+    "source": "photo",
+    "kind": "lodging",
+    "expected": {
+      "doc_type": "booking_capture",
+      "merchant_name": "오름스테이 성산",
+      "paid_at": "2026-11-10",
+      "total_amount": 248000
+    }
+  },
+  {
+    "file": "photo/p05.png",
+    "source": "photo",
+    "kind": "transport",
+    "expected": {
+      "doc_type": "card_slip",
+      "merchant_name": "탐라렌터카 제주공항점",
+      "paid_at": "2026-11-21T11:20",
+      "total_amount": 132000
+    }
   }
 ]

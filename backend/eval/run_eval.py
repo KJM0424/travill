@@ -1,7 +1,7 @@
 """테스트셋으로 인식 정확도를 잰다.
 
 사용법: python -m eval.run_eval --prompt v1 [--recognizer claude|gemini|mock]
-       [--source synthetic|real] [--interval 초] [--limit N]
+       [--source synthetic|real|photo] [--interval 초] [--limit N]
 
 claude는 ANTHROPIC_API_KEY, RECOGNIZER_MODEL, RECOGNIZER_TIMEOUT_S를 환경 변수에서 읽는다.
 """
@@ -135,7 +135,7 @@ def main() -> None:
     parser.add_argument("--prompt", required=True, help="프롬프트 버전 (예: v1)")
     parser.add_argument("--recognizer", choices=["claude", "gemini", "mock"], default="claude")
     parser.add_argument("--limit", type=int, help="앞에서부터 N건만 평가")
-    parser.add_argument("--source", choices=["real", "synthetic"], help="이 출처만 평가")
+    parser.add_argument("--source", choices=["real", "synthetic", "photo"], help="이 출처만 평가")
     parser.add_argument(
         "--interval", type=float, default=0, help="한 장씩 이 초만큼 쉬며 부른다(호출 한도 대비)"
     )
