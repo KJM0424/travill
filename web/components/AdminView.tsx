@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { findSavedTrip, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
-import { ApiError, getApi } from "@/lib/api";
+import { ApiError, getApi, type Contact, type InviteTarget } from "@/lib/api";
+import { useSession } from "@/lib/account";
 import { copyText, tripUrl, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
-import { BottomBar, Button, Empty, Notice, Tag } from "./ui";
+import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
 
 const TABS = [
@@ -47,6 +48,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
   const name = new Map(view.members.map((m) => [m.id, m.name]));
   const finalized = view.trip.status === "finalized";
   const sentCount = view.transfers.filter((t) => t.sent_at).length;
+  const linked = new Set(view.members.filter((m) => m.linked).map((m) => m.id));
 
   async function act(key: string, fn: Parameters<TripCtx["run"]>[0], done?: string) {
     if (busy) return;
@@ -87,7 +89,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                     {name.get(t.from_member_id)} <span className="font-normal text-ink-3">→</span> {name.get(t.to_member_id)}
                   </p>
                   {finalized && t.id && (
-                    <div className="mt-0.5 flex items-center gap-2">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
                       <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
                       <button
                         type="button"
@@ -99,6 +101,19 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                       >
                         {t.sent_at ? "표시 지우기" : "완료로 표시"}
                       </button>
+                      {!t.sent_at &&
+                        (linked.has(t.from_member_id) ? (
+                          <button
+                            type="button"
+                            disabled={busy === `remind-${t.id}`}
+                            onClick={() => act(`remind-${t.id}`, (api) => api.remind(tripId, token, t.id!), "재촉 알림을 보냈어요")}
+                            className="min-h-11 px-1 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                          >
+                            재촉하기
+                          </button>
+                        ) : (
+                          <span className="text-[13px] text-ink-3">링크로 알려 주세요</span>
+                        ))}
                     </div>
                   )}
                 </div>
@@ -243,6 +258,9 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
         </Notice>
       )}
 
+      <Members ctx={ctx} />
+
+      {token && (
       <section className="mt-12 border-t border-line pt-4">
         <h3 className="text-[15px] font-semibold">총무 링크</h3>
         <p className="mt-0.5 text-[14px] text-ink-3">이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
@@ -254,6 +272,7 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
           총무 링크 복사
         </button>
       </section>
+      )}
 
       {!friendUrl && (
         <BottomBar>
@@ -278,5 +297,151 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
         </BottomBar>
       )}
     </div>
+  );
+}
+
+/** 일행 목록: 계정에 연결됐는지와 계정으로 초대. */
+function Members({ ctx }: { ctx: TripCtx }) {
+  const { view } = ctx;
+  const session = useSession();
+  const [inviting, setInviting] = useState<string | null>(null);
+  const target = view.members.find((m) => m.id === inviting);
+  return (
+    <section className="mt-10" aria-labelledby="members-title">
+      <h2 id="members-title" className="text-[17px] font-bold">
+        일행
+      </h2>
+      <p className="mt-0.5 text-[14px] text-ink-3">계정이 연결된 친구는 링크 없이 내 여행과 알림에서 이 정산을 봐요.</p>
+      <ul className="mt-2 border-t border-line">
+        {view.members.map((m) => (
+          <li key={m.id} className="flex min-h-14 items-center justify-between gap-3 border-b border-line">
+            <span className="font-medium">
+              {m.name}
+              {m.id === view.trip.leader_member_id && <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>}
+            </span>
+            {m.linked ? (
+              <Tag tone="ok">연결됨</Tag>
+            ) : (
+              <button type="button" onClick={() => setInviting(m.id)} className="-mr-2 min-h-11 px-2 text-[15px] font-semibold text-accent">
+                계정으로 초대
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {target && <InviteSheet ctx={ctx} memberId={target.id} memberName={target.name} loggedIn={Boolean(session)} onClose={() => setInviting(null)} />}
+    </section>
+  );
+}
+
+function InviteSheet({
+  ctx,
+  memberId,
+  memberName,
+  loggedIn,
+  onClose,
+}: {
+  ctx: TripCtx;
+  memberId: string;
+  memberName: string;
+  loggedIn: boolean;
+  onClose: () => void;
+}) {
+  const { tripId, token, run, toast, pause } = ctx;
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [contacts, setContacts] = useState<Contact[] | null>(null);
+
+  useEffect(() => pause(), [pause]);
+  useEffect(() => {
+    if (!loggedIn) return;
+    let live = true;
+    getApi()
+      .then((api) => api.contacts())
+      .then(
+        (list) => {
+          if (live) setContacts(list);
+        },
+        () => {
+          if (live) setContacts([]);
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [loggedIn]);
+
+  async function send(key: string, target: InviteTarget) {
+    if (busy) return;
+    setBusy(key);
+    setError(null);
+    try {
+      const api = await getApi();
+      const next = await api.invite(tripId, token, target);
+      await run(async () => next);
+      toast(`${memberName}님을 초대했어요`);
+      onClose();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "초대하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Sheet title={`${memberName}님을 계정으로 초대`} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("이메일 주소를 확인해 주세요.");
+          send("email", { member_id: memberId, email: email.trim() });
+        }}
+        noValidate
+        className="pt-2"
+      >
+        <Field label="가입한 이메일" hint="가입한 계정이 없으면 링크를 보내 주세요." error={error}>
+          <input
+            className={inputClass}
+            type="email"
+            inputMode="email"
+            value={email}
+            aria-invalid={Boolean(error)}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </Field>
+        <Button type="submit" className="mt-3 w-full" busy={busy === "email"}>
+          초대하기
+        </Button>
+      </form>
+      {loggedIn && (
+        <section className="mt-6">
+          <h3 className="text-[15px] font-semibold">함께 갔던 사람</h3>
+          {contacts === null ? (
+            <Skeleton className="mt-2 h-12 w-full" />
+          ) : contacts.length === 0 ? (
+            <p className="mt-1 text-[14px] text-ink-3">계정으로 함께한 사람이 아직 없어요.</p>
+          ) : (
+            <ul className="mt-1 border-t border-line">
+              {contacts.map((c) => (
+                <li key={c.user_id} className="flex min-h-14 items-center justify-between gap-3 border-b border-line">
+                  <div className="min-w-0">
+                    <p className="font-medium">{c.display_name}</p>
+                    <p className="truncate text-[13px] text-ink-3">{c.email_hint}</p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    className="shrink-0"
+                    busy={busy === c.user_id}
+                    onClick={() => send(c.user_id, { member_id: memberId, user_id: c.user_id })}
+                  >
+                    고르기
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </Sheet>
   );
 }
