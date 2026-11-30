@@ -78,6 +78,7 @@ def create_app(
     app.state.repo = repo
     app.state.auth = auth or build_auth(settings)
     app.state.auth_limiter = MinuteLimiter(10)
+    app.state.friend_limiter = MinuteLimiter(10)
     app.state.remind_limiter = RemindLimiter()
 
     # 나중에 더한 미들웨어가 바깥에 선다. CORS를 먼저 더해 request_id가 CORS 응답에도 붙게 한다.

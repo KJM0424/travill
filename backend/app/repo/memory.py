@@ -25,6 +25,7 @@ class MemoryRepo:
         self._transfers: dict[str, list[TransferRow]] = {}
         self._profiles: dict[str, Profile] = {}
         self._notifications: list[Notification] = []
+        self._friends: set[tuple[str, str]] = set()
 
     def create_trip(self, trip: TripRow, members: list[MemberRow]) -> None:
         """여행과 사람을 만든다."""
@@ -207,3 +208,22 @@ class MemoryRepo:
             for n in self._notifications:
                 if n.user_id == user_id and n.read_at is None:
                     n.read_at = read_at
+
+    def friends_ready(self) -> bool:
+        """메모리는 늘 준비돼 있다."""
+        return True
+
+    def friend_ids(self, user_id: str) -> list[str]:
+        """내 친구의 계정 id."""
+        with self._lock:
+            return sorted(b for a, b in self._friends if a == user_id)
+
+    def add_friend(self, user_id: str, friend_user_id: str) -> None:
+        """서로 친구로 등록한다."""
+        with self._lock:
+            self._friends |= {(user_id, friend_user_id), (friend_user_id, user_id)}
+
+    def remove_friend(self, user_id: str, friend_user_id: str) -> None:
+        """양쪽에서 지운다."""
+        with self._lock:
+            self._friends -= {(user_id, friend_user_id), (friend_user_id, user_id)}

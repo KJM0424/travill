@@ -11,10 +11,11 @@ from app import service
 from app.auth import Role, account_role, linked_member_id, token_role
 from app.errors import AppError
 from app.identity import User
-from app.repo.base import AccountRepo, Notification, Profile, TripState
+from app.repo.base import AccountRepo, AccountsNotReady, Notification, Profile, TripState
 from app.schemas import (
     ClaimRequest,
     ContactOut,
+    FriendOut,
     InviteRequest,
     MeOut,
     MyTrip,
@@ -118,6 +119,61 @@ def contacts(repo: AccountRepo, user: User) -> list[ContactOut]:
         ContactOut(user_id=i, display_name=profiles[i].display_name, email_hint=mask_email(profiles[i].email))
         for i in ids
         if i in profiles
+    ]
+
+
+# ---------- 친구 ----------
+
+
+def friends(repo: AccountRepo, user: User) -> list[FriendOut]:
+    """내 친구. 이름순."""
+    if not repo.friends_ready():
+        raise AccountsNotReady()
+    profiles = repo.profiles(repo.friend_ids(user.id))
+    out = [
+        FriendOut(
+            user_id=p.user_id, display_name=p.display_name, email_hint=mask_email(p.email), has_payout=bool(p.payout)
+        )
+        for p in profiles
+    ]
+    return sorted(out, key=lambda f: (f.display_name, f.user_id))
+
+
+def add_friend(repo: AccountRepo, user: User, email: str) -> tuple[bool, Notification | None]:
+    """이메일로 찾아 서로 친구가 된다. (새로 됐는지, 상대에게 보낼 알림)."""
+    if not repo.friends_ready():
+        raise AccountsNotReady()
+    found = repo.profile_by_email(clean_email(email))
+    if found is None:
+        raise AppError(404, "USER_NOT_FOUND", "가입한 계정이 없어요. 가입한 이메일인지 확인해 주세요")
+    if found.user_id == user.id:
+        raise AppError(409, "SELF_FRIEND", "자기 자신은 친구로 등록할 수 없어요.")
+    if found.user_id in repo.friend_ids(user.id):
+        return False, None
+    repo.add_friend(user.id, found.user_id)
+    note = Notification(
+        str(uuid.uuid4()), found.user_id, None, "friend_added", f"{user.display_name}님이 친구로 등록했어요", _now()
+    )
+    return True, note
+
+
+def remove_friend(repo: AccountRepo, user: User, friend_user_id: str) -> None:
+    """양쪽에서 지운다."""
+    repo.remove_friend(user.id, friend_user_id)
+
+
+def connectable_ids(repo: AccountRepo, user: User) -> set[str]:
+    """여행 만들기의 member_users로 묶을 수 있는 계정: 친구와 함께 갔던 사람(006이 없으면 함께 갔던 사람만)."""
+    return set(repo.friend_ids(user.id)) | {c.user_id for c in contacts(repo, user)}
+
+
+def created_invites(trip_id: str, trip_name: str, inviter: User, member_users: dict[str, str]) -> list[Notification]:
+    """여행 만들기에서 계정에 묶은 일행에게 보내는 초대 알림."""
+    message = f"{inviter.display_name}님이 '{trip_name}' 정산에 초대했어요"
+    return [
+        Notification(str(uuid.uuid4()), u, trip_id, "invited", message, _now(), trip_name=trip_name)
+        for u in member_users.values()
+        if u != inviter.id
     ]
 
 

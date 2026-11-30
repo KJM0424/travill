@@ -12,10 +12,22 @@ router = APIRouter()
 
 
 @router.post("/trips", status_code=201, response_model=CreateTripResponse)
-def create_trip(body: CreateTripRequest, repo: RepoDep, user: UserDep) -> CreateTripResponse:
-    """여행을 만들고 토큰 두 개를 한 번만 돌려준다. 로그인했으면 주인으로 기록한다."""
+def create_trip(
+    body: CreateTripRequest, repo: RepoDep, user: UserDep, background: BackgroundTasks
+) -> CreateTripResponse:
+    """여행을 만들고 토큰 두 개를 한 번만 돌려준다. 로그인했으면 주인으로 기록한다.
+
+    member_users로 친구나 함께 갔던 사람을 일행에 바로 묶고 초대 알림을 보낸다.
+    """
     owner = user.id if user is not None and repo.accounts_ready() else None
-    return service.create_trip(repo, body, owner)
+    allowed = accounts.connectable_ids(repo, user) if owner and body.member_users else None
+    created = service.create_trip(repo, body, owner, allowed)
+    if owner and body.member_users and user is not None:
+        users = {n.strip(): u for n, u in body.member_users.items()}
+        background.add_task(
+            accounts.deliver, repo, accounts.created_invites(created.trip_id, body.name.strip(), user, users)
+        )
+    return created
 
 
 @router.post("/demo-trip", status_code=201, response_model=CreateTripResponse)

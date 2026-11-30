@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
 
 from app import accounts_service as accounts
 from app import service
@@ -15,6 +15,8 @@ from app.routers.receipts import _client_ip
 from app.schemas import (
     ClaimRequest,
     ContactOut,
+    FriendOut,
+    FriendRequest,
     InviteRequest,
     LoginRequest,
     MeOut,
@@ -80,6 +82,34 @@ def me(user: RequiredUserDep, repo: RepoDep) -> MeOut:
 def set_my_payout(body: PayoutIn, user: RequiredUserDep, repo: RepoDep) -> MeOut:
     """계정의 기본 받을 계좌. 계정이 일행에 묶일 때 그 일행의 계좌가 비어 있으면 복사된다."""
     return accounts.set_default_payout(repo, user, body)
+
+
+@router.get("/me/friends", response_model=list[FriendOut])
+def list_friends(user: RequiredUserDep, repo: RepoDep) -> list[FriendOut]:
+    """내 친구. 이름순."""
+    return accounts.friends(repo, user)
+
+
+@router.post("/me/friends", status_code=201, response_model=list[FriendOut])
+def add_friend(
+    body: FriendRequest, request: Request, response: Response, user: RequiredUserDep, repo: RepoDep,
+    background: BackgroundTasks,
+) -> list[FriendOut]:
+    """이메일로 찾아 서로 친구가 된다. 이미 친구면 200."""
+    if not request.app.state.friend_limiter.allow(_client_ip(request)):
+        raise AppError(429, "RATE_LIMITED", "잠시 뒤에 다시 해 주세요.")
+    added, note = accounts.add_friend(repo, user, body.email)
+    if not added:
+        response.status_code = 200
+    background.add_task(accounts.deliver, repo, [note])
+    return accounts.friends(repo, user)
+
+
+@router.delete("/me/friends/{friend_user_id}", response_model=list[FriendOut])
+def remove_friend(friend_user_id: str, user: RequiredUserDep, repo: RepoDep) -> list[FriendOut]:
+    """양쪽에서 지운다."""
+    accounts.remove_friend(repo, user, friend_user_id)
+    return accounts.friends(repo, user)
 
 
 @router.get("/me/contacts", response_model=list[ContactOut])

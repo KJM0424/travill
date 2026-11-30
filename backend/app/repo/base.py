@@ -213,6 +213,22 @@ class AccountRepo(Protocol):
         """최근 알림. trip_name을 채운다."""
         ...
 
+    def friends_ready(self) -> bool:
+        """006_friends.sql이 적용됐는지."""
+        ...
+
+    def friend_ids(self, user_id: str) -> list[str]:
+        """내 친구의 계정 id. 006이 없으면 빈 목록."""
+        ...
+
+    def add_friend(self, user_id: str, friend_user_id: str) -> None:
+        """서로 친구로 등록한다(양쪽 행). 006이 없으면 AccountsNotReady."""
+        ...
+
+    def remove_friend(self, user_id: str, friend_user_id: str) -> None:
+        """양쪽에서 지운다. 006이 없으면 AccountsNotReady."""
+        ...
+
     def mark_read(self, user_id: str, read_at: datetime) -> None:
         """안 읽은 알림을 모두 읽음으로."""
         ...
