@@ -9,6 +9,8 @@ import type { TripCtx } from "./TripScreen";
 import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
 
+const REMIND_COOLDOWN_MS = 10 * 60 * 1000;
+
 const TABS = [
   { key: "expenses", label: "결제 내역" },
   { key: "settle", label: "정산" },
@@ -49,6 +51,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
   const finalized = view.trip.status === "finalized";
   const sentCount = view.transfers.filter((t) => t.sent_at).length;
   const linked = new Set(view.members.filter((m) => m.linked).map((m) => m.id));
+  const [reminded, setReminded] = useState<Set<string>>(() => new Set());
 
   async function act(key: string, fn: Parameters<TripCtx["run"]>[0], done?: string) {
     if (busy) return;
@@ -56,6 +59,23 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
     const ok = await run(fn);
     setBusy(null);
     if (ok && done) toast(done);
+    return ok;
+  }
+
+  async function remind(id: string) {
+    if (await act(`remind-${id}`, (api) => api.remind(tripId, token, id), "재촉 알림을 보냈어요")) {
+      // 서버도 같은 송금은 10분에 한 번만 받으므로 그동안 버튼을 막아 둔다.
+      setReminded((prev) => new Set(prev).add(id));
+      setTimeout(
+        () =>
+          setReminded((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          }),
+        REMIND_COOLDOWN_MS,
+      );
+    }
   }
 
   return (
@@ -83,13 +103,13 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
         ) : (
           <ul className="mt-2">
             {view.transfers.map((t, i) => (
-              <li key={t.id ?? i} className="flex min-h-16 items-center justify-between gap-3 border-b border-line py-3">
+              <li key={t.id ?? i} className="flex min-h-16 items-start justify-between gap-4 border-b border-line py-3">
                 <div className="min-w-0">
                   <p className="text-[17px] font-semibold">
                     {name.get(t.from_member_id)} <span className="font-normal text-ink-3">→</span> {name.get(t.to_member_id)}
                   </p>
                   {finalized && t.id && (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
+                    <div className="mt-0.5 flex items-center gap-2">
                       <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
                       <button
                         type="button"
@@ -101,23 +121,27 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                       >
                         {t.sent_at ? "표시 지우기" : "완료로 표시"}
                       </button>
-                      {!t.sent_at &&
-                        (linked.has(t.from_member_id) ? (
-                          <button
-                            type="button"
-                            disabled={busy === `remind-${t.id}`}
-                            onClick={() => act(`remind-${t.id}`, (api) => api.remind(tripId, token, t.id!), "재촉 알림을 보냈어요")}
-                            className="min-h-11 px-1 text-[14px] font-semibold text-accent disabled:text-ink-3"
-                          >
-                            재촉하기
-                          </button>
-                        ) : (
-                          <span className="text-[13px] text-ink-3">링크로 알려 주세요</span>
-                        ))}
                     </div>
                   )}
                 </div>
-                <p className="shrink-0 text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <p className="text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+                  {finalized &&
+                    t.id &&
+                    !t.sent_at &&
+                    (linked.has(t.from_member_id) ? (
+                      <button
+                        type="button"
+                        disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
+                        onClick={() => remind(t.id!)}
+                        className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                      >
+                        {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
+                      </button>
+                    ) : (
+                      <span className="flex min-h-11 items-center text-[13px] text-ink-3">링크로 알려 주세요</span>
+                    ))}
+                </div>
               </li>
             ))}
           </ul>
@@ -261,17 +285,17 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
       <Members ctx={ctx} />
 
       {token && (
-      <section className="mt-12 border-t border-line pt-4">
-        <h3 className="text-[15px] font-semibold">총무 링크</h3>
-        <p className="mt-0.5 text-[14px] text-ink-3">이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
-        <button
-          type="button"
-          onClick={() => copy(tripUrl(tripId, token), "총무 링크를 복사했어요")}
-          className="-ml-1 mt-1 min-h-11 px-1 text-[15px] font-semibold text-accent"
-        >
-          총무 링크 복사
-        </button>
-      </section>
+        <section className="mt-12 border-t border-line pt-4">
+          <h3 className="text-[15px] font-semibold">총무 링크</h3>
+          <p className="mt-0.5 text-[14px] text-ink-3">이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
+          <button
+            type="button"
+            onClick={() => copy(tripUrl(tripId, token), "총무 링크를 복사했어요")}
+            className="-ml-1 mt-1 min-h-11 px-1 text-[15px] font-semibold text-accent"
+          >
+            총무 링크 복사
+          </button>
+        </section>
       )}
 
       {!friendUrl && (
