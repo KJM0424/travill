@@ -6,6 +6,7 @@ import { ApiError, getApi } from "@/lib/api";
 import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
+import { useSession } from "@/lib/account";
 import { BottomBar, Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
 
 const STEP_TITLES = ["어떤 여행인가요?", "누구와 함께했나요?", "누가 돈을 받나요?"] as const;
@@ -38,6 +39,10 @@ export default function NewTrip() {
   const start = startInput ?? (today ? daysAgo(2) : "");
   const end = endInput ?? today;
   const [members, setMembers] = useState<string[]>([]);
+  // 로그인했으면 내 이름을 일행 맨 앞에 미리 넣고 '나'로 표시한다(빼면 표시도 없어진다).
+  const session = useSession();
+  const [meName, setMeName] = useState<string | null>(null);
+  const [mePrefilled, setMePrefilled] = useState(false);
   const [draft, setDraft] = useState("");
   const [leader, setLeader] = useState("");
   const [bank, setBank] = useState("");
@@ -61,6 +66,17 @@ export default function NewTrip() {
   function removeMember(n: string) {
     setMembers(members.filter((m) => m !== n));
     if (leader === n) setLeader("");
+    if (meName === n) setMeName(null);
+  }
+
+  function prefillMe() {
+    if (mePrefilled || !session) return;
+    setMePrefilled(true);
+    const mine = session.user.display_name.trim();
+    if (!mine) return;
+    setMeName(mine);
+    if (!members.includes(mine)) setMembers([mine, ...members]);
+    if (!leader) setLeader(mine);
   }
 
   function check(s: number): Errors {
@@ -88,6 +104,7 @@ export default function NewTrip() {
     const found = check(step);
     setErrors(found);
     if (Object.keys(found).length) return;
+    if (step === 0) prefillMe();
     if (step < 2) return setStep(step + 1);
 
     setBusy(true);
@@ -101,6 +118,7 @@ export default function NewTrip() {
         end_date: end,
         members,
         leader,
+        ...(meName && members.includes(meName) ? { me: meName } : {}),
         payout: hasPayout
           ? { bank: bank.trim() || null, account_number: account.trim() || null, account_holder: holder.trim() || null }
           : null,
@@ -169,7 +187,15 @@ export default function NewTrip() {
 
         {step === 1 && (
           <>
-            <Field label="이름" hint="이름을 적고 엔터를 누르면 추가돼요. 2~12명이에요." error={errors.member}>
+            <Field
+              label="이름"
+              hint={
+                session
+                  ? "이름을 적고 엔터를 누르면 추가돼요. 2~12명이에요."
+                  : "본인 이름도 함께 넣어 주세요. 이름을 적고 엔터를 누르면 추가돼요. 2~12명이에요."
+              }
+              error={errors.member}
+            >
               <div className="flex gap-2">
                 <input
                   className={inputClass}
@@ -178,7 +204,7 @@ export default function NewTrip() {
                   maxLength={20}
                   enterKeyHint="done"
                   aria-invalid={Boolean(errors.member)}
-                  placeholder="예: 지원"
+                  placeholder={!session && members.length === 0 ? "내 이름부터 적어 주세요" : "예: 지원"}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -196,7 +222,10 @@ export default function NewTrip() {
               <ul className="border-t border-line">
                 {members.map((m) => (
                   <li key={m} className="flex min-h-13 items-center justify-between border-b border-line">
-                    <span className="font-medium">{m}</span>
+                    <span className="font-medium">
+                      {m}
+                      {m === meName && <MeTag />}
+                    </span>
                     <button type="button" onClick={() => removeMember(m)} aria-label={`${m} 빼기`} className="-mr-2 min-h-11 px-2 text-[15px] text-ink-3">
                       빼기
                     </button>
@@ -215,6 +244,7 @@ export default function NewTrip() {
                 {members.map((m) => (
                   <Chip key={m} selected={leader === m} onClick={() => setLeader(m)}>
                     {m}
+                    {m === meName && <MeTag />}
                   </Chip>
                 ))}
               </div>
@@ -261,4 +291,8 @@ export default function NewTrip() {
       </BottomBar>
     </main>
   );
+}
+
+function MeTag() {
+  return <span className="ml-1.5 rounded bg-accent-soft px-1.5 py-px text-[12px] font-semibold text-accent">나</span>;
 }
