@@ -151,15 +151,28 @@ def _copy_default_payout(repo: AccountRepo, state: TripState, member, user_id: s
     if not default:
         return
     is_leader = member.id == state.trip.leader_member_id
+    default = service.stamp_payout(default)
     repo.set_member_payout(state.trip.id, member.id, default, is_leader)
     member.payout = default
     if is_leader:
         state.trip.payout = default
 
 
+def payout_notifications(state: TripState, member_id: str, actor_id: str | None) -> list[Notification]:
+    """확정된 여행에서 친구가 받을 계좌를 바꾸면, 그 사람에게 아직 안 보낸 사람들과 주인에게 알린다."""
+    if state.trip.status != "finalized":
+        return []
+    members = {m.id: m for m in state.members}
+    targets = [members[t.from_member_id].user_id for t in state.transfers if t.to_member_id == member_id and t.sent_at is None]
+    targets.append(state.trip.owner_user_id)
+    unique = [u for i, u in enumerate(targets) if u and u != actor_id and u not in targets[:i]]
+    message = f"{members[member_id].name}님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요"
+    return [_notification(u, state, "payout_changed", message) for u in unique]
+
+
 def set_default_payout(repo: AccountRepo, user: User, req: PayoutIn) -> MeOut:
     """계정의 기본 받을 계좌를 바꾼다. 빈 본문이면 지운다."""
-    repo.set_profile_payout(user.id, service.clean_payout(req.model_dump()))
+    repo.set_profile_payout(user.id, service.stamp_payout(service.clean_payout(req.model_dump())))
     return me(repo, user)
 
 

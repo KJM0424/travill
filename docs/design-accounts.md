@@ -114,6 +114,9 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 - 계정의 기본 받을 계좌: `GET /api/me`의 `user.payout`, `PUT /api/me/payout`(Bearer, 본문 payout, 응답 `Me`). 계정이 일행에 묶일 때(여행 만들기, claim, invites) 그 일행의 payout이 비어 있고 기본 계좌가 있으면 복사한다. 로그인한 사람이 자기 일행의 payout을 저장하면 기본 계좌가 비어 있을 때 거기에도 저장한다.
 - `transfers[].pay`: 받는 사람의 payout이 있으면 `{"bank","account_number","account_holder","toss_me","copy_text"}`, 없으면 `null`. `account_number`는 숫자만. `toss_me`는 받는 사람의 `toss_id`가 있으면 `https://toss.me/{id}`. `copy_text`는 `"{은행} {계좌번호 숫자만} {금액}원"`(예: `카카오뱅크 3333012345678 28000원`), 계좌 없이 토스 아이디만 있으면 `"{금액}원"`. `pay_links`는 그대로 두되 값도 받는 사람의 계좌로 만든다.
 - `transfers[].message`도 받는 사람의 payout으로 만든다.
+- **잠금**: 계정에 묶인 일행의 payout은 그 계정 본인(Bearer)과 admin만 바꿀 수 있다. 그 밖의 member 권한 요청은 403 `PAYOUT_LOCKED`("본인만 바꿀 수 있어요."). 묶이지 않은 일행은 member도 바꿀 수 있다(공유 링크를 아는 사람이 남의 계좌를 바꿔 돈이 엉뚱한 곳으로 가지 않게).
+- **바뀜 알림**: 확정된 여행에서 member 권한(토큰이든 Bearer든, 본인 포함)으로 payout을 바꾸면, 그 사람에게 아직 보내지 않은 송금의 보내는 사람들과 주인에게 알림 `payout_changed`("{이름}님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요")를 만든다. 계정에 묶인 사람에게만, 자기 자신은 빼고, 응답 뒤 작업으로. `supabase/005_payout_changed.sql`로 알림 종류를 더한다.
+- **updated_at**: payout을 저장할 때 jsonb 안에 `updated_at`(UTC ISO)을 넣는다. `members[].payout.updated_at`과 `transfers[].pay.updated_at`으로 그대로 내보낸다(예전 값에 없으면 `null`). 화면이 "계좌가 바뀜"을 보여 주는 데 쓴다.
 - DB: `members.payout jsonb null`, `profiles.payout jsonb null`. 기존 `trips.payout`은 총무 일행의 payout으로 옮긴다(여러 번 실행해도 같다). 004를 실행하지 않은 DB에서는 지금처럼 총무 계좌만 동작하고, 사람별 계좌 저장과 기본 계좌 저장만 503 `ACCOUNTS_NOT_READY`다(조회는 열이 없다는 오류를 받으면 한 단계 앞의 조회로 물러난다).
 
 ## 6. 화면

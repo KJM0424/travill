@@ -98,7 +98,7 @@ def test_patch_payout_on_supabase():
     view = client.patch(f"/api/trips/{body['trip_id']}/payout", headers=admin, json={"toss_id": "Garam.K"}).json()
     # 총무 일행의 payout(members.payout)도 같이 바꾼다(사람마다 받을 계좌).
     assert fake.requests == [("GET", "/trips"), ("PATCH", "/trips"), ("PATCH", "/members")]
-    assert seen == [{"payout": {"bank": None, "account_number": None, "account_holder": None, "toss_id": "garam.k"}}]
+    assert seen == [{"payout": {"bank": None, "account_number": None, "account_holder": None, "toss_id": "garam.k", "updated_at": seen[0]["payout"]["updated_at"]}}]
     assert view["trip"]["payout"]["toss_id"] == "garam.k"
     assert client.get(f"/api/trips/{body['trip_id']}", headers=admin).json() == view
 

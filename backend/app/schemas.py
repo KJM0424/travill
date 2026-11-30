@@ -75,6 +75,12 @@ class PayoutOut(BaseModel):
     toss_id: str | None = None
 
 
+class MemberPayoutOut(PayoutOut):
+    """일행의 받을 계좌. updated_at은 저장한 시각(UTC ISO), 예전 값이면 null."""
+
+    updated_at: str | None = None
+
+
 class TripOut(BaseModel):
     id: str
     name: str
@@ -91,7 +97,7 @@ class MemberOut(BaseModel):
     id: str
     name: str
     linked: bool = False
-    payout: "PayoutOut | None" = None
+    payout: "MemberPayoutOut | None" = None
 
 
 class PayOut(BaseModel):
@@ -102,6 +108,7 @@ class PayOut(BaseModel):
     account_holder: str | None
     toss_me: str | None
     copy_text: str
+    updated_at: str | None = None
 
 
 class ExpenseOut(BaseModel):
