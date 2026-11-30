@@ -7,10 +7,41 @@
 | 시연 | 확인 방법 |
 |---|---|
 | 1. 너무 큰 파일 413, 읽을 수 없는 파일 415 | 2026-12-01 로컬(`REPO=memory`)에서 아래 명령으로 확인했다 |
-| 1. 영수증이 아닌 사진 422 | 실제 Claude 호출로는 확인하지 못했다. 가짜 인식기로 `tests/test_api_receipts.py`, `tests/test_recognition_service.py`가 확인한다 |
-| 2. 틀린 토큰 404, 친구 토큰 403 | 로컬에서 확인했다 |
-| 3. 키 없이 503, 직접 추가 201 | 로컬에서 확인했다 |
-| 4. 익명 키 0행 | 배포한 Supabase가 아직 없어 확인하지 못했다. 기대 응답은 `supabase/001_init.sql`의 설정에서 나온 것이다 |
+| 1. 영수증이 아닌 사진 422 | 2026-12-01 배포 서버에서 실제 Claude로 확인했다 |
+| 2. 틀린 토큰 404, 친구 토큰 403 | 배포 서버에서 확인했다 |
+| 3. 키 없이 503, 직접 추가 201 | 로컬에서 확인했다(배포 서버에서 키를 빼 보지는 않았다) |
+| 4. 익명 키 0행 | 확인하지 못했다. 기대 응답은 `supabase/001_init.sql`, `003_accounts.sql`의 설정에서 나온 것이다 |
+
+## 배포 서버에서 확인한 흐름 (2026-12-01)
+
+배포 서버(`https://travill.onrender.com`, Supabase에 붙음)에서 직접 돌려 본 결과다.
+
+| 요청 | 결과 |
+|---|---|
+| 여행 만들기 | 201 |
+| 영수증 올리기 | 인식해 결제를 만들었다 |
+| 친구 토큰으로 `빠졌어요`(참여 표시) | 200 |
+| 친구 토큰으로 정산 확정 | 403 `ADMIN_ONLY` |
+| 총무 토큰으로 확정 → 송금 `보냈어요` | 200 |
+| 틀린 토큰으로 조회 | 404 `TRIP_NOT_FOUND` |
+| 영수증이 아닌 사진 | 422 `NOT_RECEIPT`(실제 Claude) |
+| 인식 기록(`recognition_logs`) | 사진 없이 지문(`image_hmac`), 크기(`image_bytes`), 결과만 남았다 |
+| 화면 주소에서 예시 여행 | 열렸다 |
+| 가입 | 201 |
+| 같은 이메일로 다시 가입 | 409 `EMAIL_TAKEN` |
+| 틀린 비밀번호로 로그인 | 401 `INVALID_CREDENTIALS` |
+| 세션 갱신 | 200 |
+| 로그인한 채 여행 만들기 | 201, 내 여행 목록에 나왔다 |
+
+초대·알림·재촉의 전체 흐름은 실제 Supabase에 붙인 로컬 서버로 확인했다.
+
+| 요청 | 결과 |
+|---|---|
+| 초대 전 친구 계정으로 그 여행 조회 | 404 `TRIP_NOT_FOUND` |
+| 가입하지 않은 이메일로 초대 | 404 `USER_NOT_FOUND` |
+| 가입한 이메일로 초대 | 200 |
+| 알림 | `invited`, `finalized`, `reminder`, `sent`가 각각 받는 사람에게 생겼다 |
+| 친구 계정으로 확정 취소 | 403 `ADMIN_ONLY` |
 
 ## 준비
 
@@ -31,7 +62,7 @@ AT=$(echo "$R"  | python3 -c "import sys,json;print(json.load(sys.stdin)['admin_
 ST=$(echo "$R"  | python3 -c "import sys,json;print(json.load(sys.stdin)['share_token'])")
 ```
 
-배포 환경에서는 `B`를 Render 주소로 바꾼다. 예시 여행(`/api/demo-trip`)에는 사진을 올릴 수 없으므로(403 `DEMO_READ_ONLY_UPLOAD`) 1번과 3번은 새로 만든 여행으로 한다.
+배포 환경에서는 `B=https://travill.onrender.com`으로 바꾼다. 무료 서버라 잠들어 있으면 첫 요청이 최대 1분쯤 걸린다. 예시 여행(`/api/demo-trip`)에는 사진을 올릴 수 없으므로(403 `DEMO_READ_ONLY_UPLOAD`) 1번과 3번은 새로 만든 여행으로 한다.
 
 ## 1. 영수증이 아닌 사진과 너무 큰 파일 거절
 
@@ -112,7 +143,7 @@ curl -s -X POST $B/api/trips/$TID/expenses -H "x-trip-token: $AT" -H 'content-ty
 201
 ```
 
-`/health`는 키가 없어도 `{"status":"ok","recognizer":"claude","prompt_version":"v2"}`를 돌려준다. Claude 호출이 20초를 넘거나 연결이 끊겨도 같은 503이다(재시도하지 않는다).
+`/health`는 키가 없어도 `{"status":"ok","recognizer":"claude","prompt_version":"v2"}`를 돌려준다. Claude 호출이 시간제한(기본 20초, 배포 35초)을 넘거나 연결이 끊겨도 같은 503이다(재시도하지 않는다).
 
 ## 4. Supabase 익명 키로는 0행
 
@@ -132,6 +163,6 @@ curl -s "$SUPABASE_URL/rest/v1/trips?select=id" \
 [] 200
 ```
 
-같은 방법으로 `members`, `expenses`, `expense_participants`, `transfers`, `recognition_logs`도 `[]`이어야 한다. 쓰기(`POST /rest/v1/trips`)와 확정 함수 호출(`POST /rest/v1/rpc/finalize_trip`)은 거절되어야 한다. 정확한 상태 코드와 오류 본문은 배포 뒤 확인해 이 문서에 채운다.
+같은 방법으로 `members`, `expenses`, `expense_participants`, `transfers`, `recognition_logs`, `profiles`, `notifications`도 `[]`이어야 한다. 쓰기(`POST /rest/v1/trips`)와 확정 함수 호출(`POST /rest/v1/rpc/finalize_trip`)은 거절되어야 한다. 정확한 상태 코드와 오류 본문은 아직 확인하지 않았다.
 
 같은 요청을 service role 키로 보내면 행이 보인다. 이것으로 "데이터는 있지만 익명 키로는 안 보인다"를 함께 보여 줄 수 있다.
