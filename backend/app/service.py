@@ -1,0 +1,557 @@
+"""저장된 행 ↔ core.schema.Trip 변환, 정산 계산, TripView 조립, 상태 규칙."""
+
+import hashlib
+import hmac
+import json
+import uuid
+from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from app.auth import Role, hash_token, new_token
+from app.errors import AppError
+from app.repo.base import ExpenseRow, MemberRow, TransferRow, TripRepo, TripRow, TripState
+from app.schemas import (
+    BalanceOut,
+    CreateTripRequest,
+    CreateTripResponse,
+    ExpenseCreate,
+    ExpenseOut,
+    ExpensePatch,
+    MemberOut,
+    PayoutOut,
+    TransferOut,
+    TripOut,
+    TripView,
+)
+from core.expense_builder import build_expenses, find_duplicates, sort_expenses
+from core.payment_message import ACCOUNT_NUMBER_ERROR, build_message, clean_account_number
+from core.recognize_service import RecognitionOutcome
+from core.schema import FUND_WALLET, Expense, PayoutInfo, Receipt, Trip
+from core.settlement import Transfer, compute_balances, plan_transfers, readiness_errors
+
+DEMO_TRIP_PATH = Path(__file__).resolve().parents[1] / "eval" / "demo_trip.json"
+MIN_MEMBERS, MAX_MEMBERS = 2, 12
+MAX_EXPENSES = 100
+MAX_AMOUNT = 100_000_000
+MAX_TRIP_NAME, MAX_MEMBER_NAME, MAX_MERCHANT_NAME, MAX_PAYOUT_FIELD = 50, 20, 80, 40
+CHECK_INPUT = "입력을 확인해 주세요."
+# core가 내는 사유 중 입력이 섞이지 않는 고정 문장. 나머지는 CHECK_INPUT으로 바꾼다.
+SAFE_CORE_MESSAGES = {
+    "함께한 사람을 1명 이상 적어 주세요.",
+    "이름이 비어 있는 사람이 있어요.",
+    f"'{FUND_WALLET}'은 이름으로 쓸 수 없어요.",
+    "오는 날이 가는 날보다 빨라요.",
+}
+# readiness_errors의 사유는 가게 이름을 담는다. 409 message에는 뒷부분으로 고른 고정 문장을 쓴다.
+SAFE_READINESS = [
+    ("결제 건이 없어요.", "결제 건이 없어요."),
+    ("금액이 0원이에요.", "금액이 0원인 결제가 있어요."),
+    ("함께한 사람이 없어요.", "함께한 사람이 없는 결제가 있어요."),
+    ("이 여행에 없는 사람이 있어요", "함께한 사람 중 이 여행에 없는 사람이 있는 결제가 있어요."),
+    ("결제한 사람이 이 여행에 없어요.", "결제한 사람이 이 여행에 없는 결제가 있어요."),
+]
+NOT_READY_FALLBACK = "아직 정산할 수 없어요. 결제 내역을 확인해 주세요."
+
+
+def _invalid(message: str = CHECK_INPUT) -> AppError:
+    return AppError(422, "INVALID_REQUEST", message)
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+# ---------- 여행 만들기 ----------
+
+
+def create_trip(repo: TripRepo, req: CreateTripRequest) -> CreateTripResponse:
+    """요청을 core 규칙으로 검증하고 여행을 만든다. 토큰 원문은 이 응답으로만 나간다."""
+    name = req.name.strip()
+    if not name:
+        raise _invalid("여행 이름을 적어 주세요.")
+    if len(name) > MAX_TRIP_NAME:
+        raise _invalid(f"여행 이름은 {MAX_TRIP_NAME}자까지 적을 수 있어요.")
+    if not MIN_MEMBERS <= len(req.members) <= MAX_MEMBERS:
+        raise _invalid(f"함께한 사람은 {MIN_MEMBERS}명에서 {MAX_MEMBERS}명까지예요.")
+    if any(len(m.strip()) > MAX_MEMBER_NAME for m in req.members):
+        raise _invalid(f"이름은 {MAX_MEMBER_NAME}자까지 적을 수 있어요.")
+    payout = _clean_payout(req.payout.model_dump() if req.payout else None)
+    try:
+        trip = Trip(
+            name=name,
+            members=req.members,
+            leader=req.leader,
+            mode="prepaid",
+            start_date=req.start_date,
+            end_date=req.end_date,
+        )
+    except ValidationError as exc:
+        raise _invalid(_safe_core_message(exc)) from None
+    return _insert_trip(repo, trip, payout, is_demo=False)
+
+
+def create_demo_trip(repo: TripRepo) -> CreateTripResponse:
+    """eval/demo_trip.json을 선결제형 예시 여행으로 복사한다."""
+    trip = load_demo_trip()
+    payout_info = trip.payout.get(trip.leader)
+    payout = payout_info.model_dump(include={"bank", "account_number", "account_holder"}) if payout_info else None
+    return _insert_trip(repo, trip, payout, is_demo=True)
+
+
+@lru_cache
+def load_demo_trip() -> Trip:
+    """예시 여행 파일을 읽는다. 회비형이면 총무가 낸 선결제형으로 바꾼다."""
+    data = json.loads(DEMO_TRIP_PATH.read_text(encoding="utf-8"))
+    return to_prepaid(Trip.model_validate(data))
+
+
+def to_prepaid(trip: Trip) -> Trip:
+    """회비 지갑이 낸 결제는 총무가 낸 것으로 바꾸고, 일행에 없는 사람이 낀 결제는 버린다."""
+    members = set(trip.members)
+    expenses = []
+    for expense in trip.expenses:
+        payer = trip.leader if expense.payer == FUND_WALLET else expense.payer
+        participants = [p for p in expense.participants if p in members]
+        if payer not in members or not participants:
+            continue
+        expenses.append(expense.model_copy(update={"payer": payer, "participants": participants}))
+    return trip.model_copy(update={"mode": "prepaid", "fund_per_person": 0, "expenses": expenses})
+
+
+def _insert_trip(
+    repo: TripRepo, trip: Trip, payout: dict[str, Any] | None, *, is_demo: bool
+) -> CreateTripResponse:
+    trip_id = _new_id()
+    members = [MemberRow(_new_id(), trip_id, n, i) for i, n in enumerate(trip.members)]
+    ids = {m.name: m.id for m in members}
+    admin_token, share_token = new_token(), new_token()
+    repo.create_trip(
+        TripRow(
+            id=trip_id,
+            name=trip.name,
+            start_date=trip.start_date.isoformat(),
+            end_date=trip.end_date.isoformat(),
+            leader_member_id=ids[trip.leader],
+            payout=payout,
+            status="open",
+            admin_token_hash=hash_token(admin_token),
+            share_token_hash=hash_token(share_token),
+            is_demo=is_demo,
+        ),
+        members,
+    )
+    if trip.expenses:
+        repo.add_expenses(
+            [
+                ExpenseRow(
+                    id=_new_id(),
+                    trip_id=trip_id,
+                    source=e.source,
+                    merchant_name=e.merchant_name,
+                    merchant_address=e.merchant_address,
+                    paid_at=e.paid_at,
+                    time_known=e.time_known,
+                    amount=e.amount,
+                    category=e.category,
+                    payer_member_id=ids[e.payer],
+                    excluded=e.excluded,
+                    image_hash=None,
+                    warnings=list(e.warnings),
+                    participant_ids=[ids[p] for p in e.participants],
+                )
+                for e in trip.expenses
+            ]
+        )
+    return CreateTripResponse(trip_id=trip_id, admin_token=admin_token, share_token=share_token)
+
+
+def _clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
+    if payout is None:
+        return None
+    cleaned = {k: (v.strip() or None) if isinstance(v, str) else None for k, v in payout.items()}
+    if any(v and len(v) > MAX_PAYOUT_FIELD for v in cleaned.values()):
+        raise _invalid(f"계좌 정보는 {MAX_PAYOUT_FIELD}자까지 적을 수 있어요.")
+    if cleaned.get("account_number"):
+        try:
+            cleaned["account_number"] = clean_account_number(cleaned["account_number"])
+        except ValueError:
+            raise _invalid(ACCOUNT_NUMBER_ERROR) from None
+    return cleaned if any(cleaned.values()) else None
+
+
+def _safe_core_message(exc: ValidationError) -> str:
+    for error in exc.errors():
+        message = str(error.get("ctx", {}).get("error", ""))
+        if message in SAFE_CORE_MESSAGES:
+            return message
+    return CHECK_INPUT
+
+
+# ---------- 조회 ----------
+
+
+def to_core_trip(state: TripState) -> Trip:
+    """저장된 행을 core.schema.Trip으로 바꾼다. 결제의 expense_id는 행 id다."""
+    names = {m.id: m.name for m in state.members}
+    leader = names[state.trip.leader_member_id]
+    payout = {leader: PayoutInfo(**state.trip.payout)} if state.trip.payout else {}
+    return Trip.model_construct(
+        name=state.trip.name,
+        members=[m.name for m in state.members],
+        leader=leader,
+        mode="prepaid",
+        fund_per_person=0,
+        start_date=datetime.fromisoformat(state.trip.start_date).date(),
+        end_date=datetime.fromisoformat(state.trip.end_date).date(),
+        payout=payout,
+        expenses=[
+            Expense(
+                expense_id=e.id,
+                source=e.source,
+                merchant_name=e.merchant_name,
+                merchant_address=e.merchant_address,
+                paid_at=e.paid_at,
+                time_known=e.time_known,
+                amount=e.amount,
+                category=e.category,
+                payer=names[e.payer_member_id],
+                participants=[names[p] for p in e.participant_ids if p in names],
+                excluded=e.excluded,
+                image_hash=e.image_hash,
+                warnings=e.warnings,
+            )
+            for e in state.expenses
+        ],
+    )
+
+
+def build_view(state: TripState, role: Role) -> TripView:
+    """TripView를 조립한다. open이면 송금은 미리 보기이고 id가 없다."""
+    state.members.sort(key=lambda m: m.position)
+    position = {m.id: m.position for m in state.members}
+    ids = {m.name: m.id for m in state.members}
+    trip = to_core_trip(state)
+    rows = {e.id: e for e in state.expenses}
+
+    # 참여자가 없는 결제는 나눌 수 없다. 준비 사유에는 남기고 계산에서만 뺀다.
+    countable = trip.model_copy(update={"expenses": [e for e in trip.expenses if e.participants]})
+    balances = compute_balances(countable)
+    if state.trip.status == "finalized":
+        transfers = [
+            (t.id, t.from_member_id, t.to_member_id, t.amount, t.sent_at) for t in state.transfers
+        ]
+    else:
+        transfers = [
+            (None, ids[t.sender], ids[t.receiver], t.amount, None) for t in plan_transfers(balances)
+        ]
+    names = {m.id: m.name for m in state.members}
+
+    return TripView(
+        role=role,
+        trip=TripOut(
+            id=state.trip.id,
+            name=state.trip.name,
+            start_date=trip.start_date,
+            end_date=trip.end_date,
+            leader_member_id=state.trip.leader_member_id,
+            status=state.trip.status,
+            is_demo=state.trip.is_demo,
+            payout=PayoutOut(**state.trip.payout) if state.trip.payout else None,
+        ),
+        members=[MemberOut(id=m.id, name=m.name) for m in state.members],
+        expenses=[
+            ExpenseOut(
+                id=e.expense_id,
+                source=e.source,
+                merchant_name=e.merchant_name,
+                merchant_address=e.merchant_address,
+                paid_at=e.paid_at,
+                time_known=e.time_known,
+                amount=e.amount,
+                category=e.category,
+                payer_member_id=rows[e.expense_id].payer_member_id,
+                participant_ids=sorted(
+                    (p for p in rows[e.expense_id].participant_ids if p in position),
+                    key=position.__getitem__,
+                ),
+                excluded=e.excluded,
+                warnings=e.warnings,
+            )
+            for e in sort_expenses(trip.expenses)
+        ],
+        duplicates=[
+            list(pair) for pair in find_duplicates([e for e in trip.expenses if not e.excluded])
+        ],
+        balances=[
+            BalanceOut(member_id=ids[b.name], paid=b.paid, owed=b.owed, diff=b.net)
+            for b in balances
+        ],
+        transfers=[
+            TransferOut(
+                id=tid,
+                from_member_id=sender,
+                to_member_id=receiver,
+                amount=amount,
+                sent_at=sent_at,
+                message=_message(trip, names, sender, receiver, amount),
+            )
+            for tid, sender, receiver, amount, sent_at in transfers
+        ],
+        readiness_errors=readiness_errors(trip),
+    )
+
+
+def _message(trip: Trip, names: dict[str, str], sender: str, receiver: str, amount: int) -> str:
+    return build_message(Transfer(names[sender], names[receiver], amount), trip)
+
+
+# ---------- 상태 규칙 ----------
+
+
+def _ensure_open(state: TripState) -> None:
+    if state.trip.status == "finalized":
+        raise AppError(409, "TRIP_FINALIZED", "정산을 확정해서 바꿀 수 없어요. 확정을 취소한 뒤 고쳐 주세요.")
+
+
+def _ensure_room(state: TripState) -> None:
+    if len(state.expenses) >= MAX_EXPENSES:
+        raise AppError(409, "TOO_MANY_EXPENSES", f"결제는 여행당 {MAX_EXPENSES}건까지 넣을 수 있어요.")
+
+
+def _find_expense(state: TripState, expense_id: str) -> ExpenseRow:
+    for expense in state.expenses:
+        if expense.id == expense_id:
+            return expense
+    raise AppError(404, "EXPENSE_NOT_FOUND", "결제를 찾을 수 없어요.")
+
+
+def _member_ids(state: TripState) -> list[str]:
+    return [m.id for m in sorted(state.members, key=lambda m: m.position)]
+
+
+# ---------- 결제 ----------
+
+
+def check_can_upload(state: TripState) -> None:
+    """사진을 올릴 수 있는지. 인식 비용이 들기 전에 부른다."""
+    if state.trip.is_demo:
+        raise AppError(403, "DEMO_READ_ONLY_UPLOAD", "예시 여행에는 사진을 올릴 수 없어요. 직접 추가는 할 수 있어요.")
+    _ensure_open(state)
+    _ensure_room(state)
+
+
+def add_receipt_expense(repo: TripRepo, state: TripState, receipt: Receipt, raw: bytes, hmac_key: str) -> None:
+    """인식 결과로 결제를 만든다. 결제한 사람은 총무, 참여는 전원."""
+    digest = hmac.new(hmac_key.encode(), raw, hashlib.sha256).hexdigest() if hmac_key else ""
+    trip = to_core_trip(state)
+    outcome = RecognitionOutcome("upload", digest, receipt, None, 0.0)
+    expenses, _ = build_expenses([outcome], trip)
+    if not expenses:
+        if receipt.doc_type == "not_receipt":
+            raise AppError(422, "NOT_RECEIPT", "영수증이 아닌 것 같아요. 다른 사진을 올려 주세요.")
+        raise AppError(422, "FOREIGN_CURRENCY", "원화가 아닌 결제는 아직 넣을 수 없어요.")
+    expense = expenses[0]
+    repo.add_expenses(
+        [
+            ExpenseRow(
+                id=_new_id(),
+                trip_id=state.trip.id,
+                source="ai",
+                merchant_name=expense.merchant_name[:MAX_MERCHANT_NAME],
+                merchant_address=expense.merchant_address,
+                paid_at=expense.paid_at,
+                time_known=expense.time_known,
+                amount=expense.amount,
+                category=expense.category,
+                payer_member_id=state.trip.leader_member_id,
+                excluded=False,
+                image_hash=digest or None,
+                warnings=expense.warnings,
+                participant_ids=_member_ids(state),
+            )
+        ]
+    )
+
+
+def add_expense(repo: TripRepo, state: TripState, req: ExpenseCreate) -> None:
+    """결제를 직접 추가한다. 참여자를 생략하면 전원."""
+    _ensure_open(state)
+    _ensure_room(state)
+    members = _member_ids(state)
+    if req.participant_ids is None:
+        participants = members
+    else:
+        participants = _check_participants(members, req.participant_ids)
+        if not participants:
+            raise _invalid("함께한 사람을 1명 이상 골라 주세요.")
+    _check_payer(members, req.payer_member_id)
+    paid_at = _naive(req.paid_at)
+    repo.add_expenses(
+        [
+            ExpenseRow(
+                id=_new_id(),
+                trip_id=state.trip.id,
+                source="manual",
+                merchant_name=_merchant(req.merchant_name),
+                merchant_address=None,
+                paid_at=paid_at,
+                time_known=_time_known(paid_at, req.time_known),
+                amount=_amount(req.amount),
+                category=req.category,
+                payer_member_id=req.payer_member_id,
+                excluded=False,
+                image_hash=None,
+                warnings=[],
+                participant_ids=participants,
+            )
+        ]
+    )
+
+
+def update_expense(repo: TripRepo, state: TripState, expense_id: str, req: ExpensePatch) -> None:
+    """준 필드만 바꾼다."""
+    _ensure_open(state)
+    current = _find_expense(state, expense_id)
+    members = _member_ids(state)
+    given = req.model_fields_set
+    fields: dict[str, Any] = {}
+    for key in ("merchant_name", "amount", "time_known", "category", "payer_member_id", "excluded"):
+        if key in given and getattr(req, key) is None:
+            raise _invalid()
+    if "merchant_name" in given:
+        fields["merchant_name"] = _merchant(req.merchant_name or "")
+    if "amount" in given:
+        fields["amount"] = _amount(req.amount or 0)
+    if "category" in given:
+        fields["category"] = req.category
+    if "excluded" in given:
+        fields["excluded"] = req.excluded
+    if "payer_member_id" in given:
+        _check_payer(members, req.payer_member_id or "")
+        fields["payer_member_id"] = req.payer_member_id
+    if "paid_at" in given:
+        fields["paid_at"] = _naive(req.paid_at)
+    if "paid_at" in given or "time_known" in given:
+        paid_at = fields.get("paid_at", current.paid_at)
+        fields["time_known"] = _time_known(paid_at, req.time_known if "time_known" in given else None)
+    participants = None
+    if "participant_ids" in given:
+        if req.participant_ids is None:
+            raise _invalid()
+        participants = _check_participants(members, req.participant_ids)
+        if not participants:
+            raise _last_participant()
+    repo.update_expense(state.trip.id, expense_id, fields, participants)
+
+
+def delete_expense(repo: TripRepo, state: TripState, expense_id: str) -> None:
+    """결제를 지운다."""
+    _ensure_open(state)
+    _find_expense(state, expense_id)
+    repo.delete_expense(state.trip.id, expense_id)
+
+
+def set_participant(repo: TripRepo, state: TripState, expense_id: str, member_id: str, joined: bool) -> None:
+    """한 사람의 참여를 표시한다. 마지막 참여자는 뺄 수 없다."""
+    _ensure_open(state)
+    expense = _find_expense(state, expense_id)
+    if member_id not in _member_ids(state):
+        raise AppError(404, "MEMBER_NOT_FOUND", "이 여행에 없는 사람이에요.")
+    if not joined and expense.participant_ids == [member_id]:
+        raise _last_participant()
+    if joined == (member_id in expense.participant_ids):
+        return
+    repo.set_participant(expense_id, member_id, joined)
+
+
+def _last_participant() -> AppError:
+    return AppError(409, "LAST_PARTICIPANT", "결제에는 함께한 사람이 1명 이상 있어야 해요.")
+
+
+def _check_participants(members: list[str], ids: list[str]) -> list[str]:
+    if any(i not in members for i in ids):
+        raise _invalid("함께한 사람 중 이 여행에 없는 사람이 있어요.")
+    return [m for m in members if m in ids]
+
+
+def _check_payer(members: list[str], payer: str) -> None:
+    if payer not in members:
+        raise _invalid("결제한 사람이 이 여행에 없어요.")
+
+
+def _merchant(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise _invalid("가게 이름을 적어 주세요.")
+    if len(name) > MAX_MERCHANT_NAME:
+        raise _invalid(f"가게 이름은 {MAX_MERCHANT_NAME}자까지 적을 수 있어요.")
+    return name
+
+
+def _amount(amount: int) -> int:
+    if not 0 <= amount <= MAX_AMOUNT:
+        raise _invalid("금액은 0원에서 1억 원 사이로 적어 주세요.")
+    return amount
+
+
+def _naive(value: datetime | None) -> datetime | None:
+    # 영수증에 적힌 현지 시각만 다룬다. 시간대가 붙어 오면 떼고 초 아래는 버린다.
+    return value.replace(tzinfo=None, microsecond=0) if value else None
+
+
+def _time_known(paid_at: datetime | None, given: bool | None) -> bool:
+    if paid_at is None:
+        return False
+    return True if given is None else given
+
+
+# ---------- 확정과 송금 ----------
+
+
+def finalize(repo: TripRepo, state: TripState) -> None:
+    """준비가 됐으면 지금 내역으로 송금을 만들어 저장하고 확정한다."""
+    _ensure_open(state)
+    trip = to_core_trip(state)
+    errors = readiness_errors(trip)
+    if errors:
+        raise AppError(409, "NOT_READY", _safe_readiness(errors[0]))
+    ids = {m.name: m.id for m in state.members}
+    rows = [
+        TransferRow(_new_id(), state.trip.id, ids[t.sender], ids[t.receiver], t.amount)
+        for t in plan_transfers(compute_balances(trip))
+    ]
+    repo.finalize(state.trip.id, rows)
+
+
+def reopen(repo: TripRepo, state: TripState) -> None:
+    """확정을 취소한다. 송금 표시도 지워진다."""
+    if state.trip.status != "finalized":
+        raise _not_finalized()
+    repo.reopen(state.trip.id)
+
+
+def set_sent(repo: TripRepo, state: TripState, transfer_id: str, sent: bool) -> None:
+    """송금 완료를 표시하거나 지운다."""
+    if state.trip.status != "finalized":
+        raise _not_finalized()
+    transfer = next((t for t in state.transfers if t.id == transfer_id), None)
+    if transfer is None:
+        raise AppError(404, "TRANSFER_NOT_FOUND", "송금 내역을 찾을 수 없어요.")
+    if sent and transfer.sent_at is not None:
+        return
+    repo.set_sent(state.trip.id, transfer_id, datetime.now(UTC).replace(microsecond=0) if sent else None)
+
+
+def _not_finalized() -> AppError:
+    return AppError(409, "NOT_FINALIZED", "아직 정산을 확정하지 않았어요.")
+
+
+def _safe_readiness(reason: str) -> str:
+    for suffix, message in SAFE_READINESS:
+        if suffix in reason:
+            return message
+    return NOT_READY_FALLBACK
