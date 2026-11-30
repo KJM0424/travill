@@ -67,7 +67,7 @@ def test_leader_payout_is_trip_payout(client):
     ids = member_ids(client, trip_id, admin)
     view = client.put(f"/api/trips/{trip_id}/members/{ids['가람']}/payout", headers=admin, json={"toss_id": "garam"}).json()
     assert {**view["trip"]["payout"], "updated_at": None} == {**view["members"][0]["payout"], "updated_at": None}
-    view = client.patch(f"/api/trips/{trip_id}/payout", headers=admin, json={"bank": "테스트은행", "account_number": "1234567890"}).json()
+    view = client.patch(f"/api/trips/{trip_id}/payout", headers=admin, json={"bank": "테스트은행", "account_number": "1234567890", "account_holder": "홍가람"}).json()
     assert {**view["members"][0]["payout"], "updated_at": None} == {**view["trip"]["payout"], "updated_at": None}
 
 

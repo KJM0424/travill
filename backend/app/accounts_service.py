@@ -132,7 +132,7 @@ def friends(repo: AccountRepo, user: User) -> list[FriendOut]:
     profiles = repo.profiles(repo.friend_ids(user.id))
     out = [
         FriendOut(
-            user_id=p.user_id, display_name=p.display_name, email_hint=mask_email(p.email), has_payout=bool(p.payout)
+            user_id=p.user_id, display_name=p.display_name, email_hint=mask_email(p.email), has_payout=service.payout_usable(p.payout)
         )
         for p in profiles
     ]
@@ -197,14 +197,14 @@ def _link(repo: AccountRepo, state: TripState, member_id: str, user_id: str) -> 
     for member in state.members:
         if member.id == member_id:
             member.user_id = user_id
-            if not service.member_payout(state, member):
+            if not service.payout_usable(service.member_payout(state, member)):
                 _copy_default_payout(repo, state, member, user_id)
 
 
 def _copy_default_payout(repo: AccountRepo, state: TripState, member, user_id: str) -> None:
-    """그 일행의 계좌가 비어 있고 계정에 기본 계좌가 있으면 복사한다."""
+    """그 일행의 계좌로 보낼 수 없고 계정의 기본 계좌로는 보낼 수 있으면 복사한다."""
     default = repo.profile_payout(user_id)
-    if not default:
+    if not service.payout_usable(default):
         return
     is_leader = member.id == state.trip.leader_member_id
     default = service.stamp_payout(default)
@@ -214,9 +214,17 @@ def _copy_default_payout(repo: AccountRepo, state: TripState, member, user_id: s
         state.trip.payout = default
 
 
-def payout_notifications(state: TripState, member_id: str, actor_id: str | None) -> list[Notification]:
-    """확정된 여행에서 친구가 받을 계좌를 바꾸면, 그 사람에게 아직 안 보낸 사람들과 주인에게 알린다."""
-    if state.trip.status != "finalized":
+def payout_notifications(
+    state: TripState, member_id: str, actor_id: str | None, previous: dict | None = None
+) -> list[Notification]:
+    """확정된 여행에서 친구가 받을 계좌를 바꾸면, 그 사람에게 아직 안 보낸 사람들과 주인에게 알린다.
+
+    처음 넣은 계좌(이전 값이 비어 있음)와, 은행·계좌번호가 그대로인 저장(예금주·토스 아이디만 바뀜)은 알리지 않는다.
+    """
+    if state.trip.status != "finalized" or not previous:
+        return []
+    current = next((service.member_payout(state, m) for m in state.members if m.id == member_id), None) or {}
+    if all(previous.get(k) == current.get(k) for k in ("bank", "account_number")):
         return []
     members = {m.id: m for m in state.members}
     targets = [members[t.from_member_id].user_id for t in state.transfers if t.to_member_id == member_id and t.sent_at is None]

@@ -65,10 +65,10 @@ def test_patch_payout_after_finalize(client):
     url = f"/api/trips/{trip_id}/payout"
     assert client.patch(url, headers=member, json={"toss_id": "garam.k"}).json()["error_code"] == "ADMIN_ONLY"
     assert client.patch(url, headers=admin, json={"toss_id": "가"}).status_code == 422
-    view = client.patch(url, headers=admin, json={"bank": "테스트은행", "account_number": "1234 5678 90", "toss_id": "@garam.k"}).json()
+    view = client.patch(url, headers=admin, json={"bank": "테스트은행", "account_number": "1234 5678 90", "account_holder": "홍가람", "toss_id": "@garam.k"}).json()
     assert view["trip"]["status"] == "finalized"
     assert view["trip"]["payout"] == {
-        "bank": "테스트은행", "account_number": "1234567890", "account_holder": None, "toss_id": "garam.k"
+        "bank": "테스트은행", "account_number": "1234567890", "account_holder": "홍가람", "toss_id": "garam.k"
     }
     assert view["transfers"][0]["pay_links"]["toss_me"] == "https://toss.me/garam.k"
     assert client.get(f"/api/trips/{trip_id}", headers=member).json() == {**view, "role": "member"}

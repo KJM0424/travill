@@ -110,11 +110,11 @@ def create_trip(
             raise _invalid()
     member_users = _check_member_users(req, trip, owner_user_id, linked, allowed_users)
     member_payouts = {trip.leader: payout} if payout else {}
-    # 계정에 묶는 일행마다, 일행의 계좌가 비어 있으면 계정의 기본 받을 계좌를 복사한다.
+    # 계정에 묶는 일행마다, 일행의 계좌로 보낼 수 없으면 계정의 기본 받을 계좌를 복사한다.
     for name, user_id in {**member_users, **({linked: owner_user_id} if owner_user_id else {})}.items():
-        if not member_payouts.get(name):
+        if not payout_usable(member_payouts.get(name)):
             default = repo.profile_payout(user_id)
-            if default:
+            if payout_usable(default):
                 member_payouts[name] = stamp_payout(default)
     return _insert_trip(
         repo,
@@ -250,7 +250,17 @@ def _clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
             cleaned["account_number"] = clean_account_number(cleaned["account_number"])
         except ValueError:
             raise _invalid(ACCOUNT_NUMBER_ERROR) from None
+        # 계좌번호만 있으면 친구가 보낼 곳을 알 수 없다(복사되는 글에 은행이 빠진다).
+        if not cleaned.get("bank") or not cleaned.get("account_holder"):
+            raise _invalid("계좌번호를 적었다면 은행과 예금주도 적어 주세요.")
     return cleaned if any(cleaned.values()) else None
+
+
+def payout_usable(payout: dict[str, Any] | None) -> bool:
+    """보낼 수 있는 받을 계좌인지: 은행과 계좌번호가 모두 있거나 토스 아이디가 있다."""
+    if not payout:
+        return False
+    return bool((payout.get("bank") and payout.get("account_number")) or payout.get("toss_id"))
 
 
 def clean_toss_id(value: str) -> str:
@@ -301,7 +311,7 @@ def set_member_payout(
     member.payout = payout
     if is_leader:
         state.trip.payout = payout
-    if payout and user_id and member.user_id == user_id and not repo.profile_payout(user_id):
+    if payout_usable(payout) and user_id and member.user_id == user_id and not payout_usable(repo.profile_payout(user_id)):
         try:
             repo.set_profile_payout(user_id, payout)
         except AccountsNotReady:
@@ -328,7 +338,8 @@ def pay_info(payout: dict[str, Any] | None, amount: int) -> PayOut | None:
         return None
     digits = "".join(c for c in (payout.get("account_number") or "") if c.isdigit()) or None
     bank = payout.get("bank")
-    copy_text = f"{bank} {digits} {amount}원" if bank and digits else f"{amount}원"
+    # 검사 전에 저장된 계좌는 은행이 빠져 있을 수 있다. 그래도 계좌번호는 복사되게 한다.
+    copy_text = " ".join(part for part in (bank if digits else None, digits, f"{amount}원") if part)
     return PayOut(
         bank=bank,
         account_number=digits,
