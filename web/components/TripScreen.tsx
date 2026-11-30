@@ -38,6 +38,23 @@ function currentToken(): string {
   return readToken(window.location.search, window.location.hash);
 }
 
+interface LoadError {
+  text: string;
+  /** 연결 실패나 서버 오류(5xx)일 때만 다시 시도할 수 있게 한다. */
+  retryable: boolean;
+}
+
+const NOT_FOUND_TEXT = "여행을 찾을 수 없어요. 받은 링크가 맞는지 확인해 주세요.";
+
+/** 처음 불러오기 실패를 화면에 보일 모양으로 바꾼다. */
+function loadError(e: unknown): LoadError {
+  if (e instanceof ApiError) {
+    if (e.status === 404) return { text: NOT_FOUND_TEXT, retryable: false };
+    return { text: e.message, retryable: e.status === 0 || e.status >= 500 };
+  }
+  return { text: "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.", retryable: true };
+}
+
 function message(e: unknown): string {
   return e instanceof ApiError ? e.message : "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.";
 }
@@ -51,7 +68,7 @@ export default function TripScreen() {
   const sessionKey = session?.access_token ?? "";
   const claimed = useRef(false);
   const [view, setViewState] = useState<TripView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
   const { show, node } = useToast();
   const viewRef = useRef<TripView | null>(null);
   const viewJson = useRef("");
@@ -85,7 +102,7 @@ export default function TripScreen() {
       setView(await api.getTrip(tripId, token ?? ""));
       setError(null);
     } catch (e) {
-      setError(message(e));
+      setError(loadError(e));
     }
   }, [tripId, token, setView]);
 
@@ -106,7 +123,7 @@ export default function TripScreen() {
           if (live) setView(next);
         },
         (e) => {
-          if (live) setError(message(e));
+          if (live) setError(loadError(e));
         },
       );
     return () => {
@@ -194,9 +211,20 @@ export default function TripScreen() {
   }
   if (error && !view) {
     return (
-      <main className="px-5 pt-16">
-        <ErrorBox message={error} onRetry={reload} />
-        <Link href="/" className="mt-4 inline-flex min-h-12 items-center text-accent">
+      <main className="px-5 pt-3">
+        <div className="flex items-center justify-between">
+          <Link href="/" className="-ml-2 inline-flex min-h-11 items-center px-2 text-[15px] font-bold text-accent">
+            Travill
+          </Link>
+          <AccountBadge />
+        </div>
+        <div className="mt-10">
+          <ErrorBox message={error.text} onRetry={error.retryable ? reload : undefined} />
+        </div>
+        <Link
+          href="/"
+          className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-surface px-4 font-semibold text-ink active:bg-line"
+        >
           처음으로
         </Link>
       </main>

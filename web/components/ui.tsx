@@ -56,9 +56,18 @@ export function BottomBar({ children }: { children: ReactNode }) {
     const el = bar.current;
     if (!el) return;
     // 바의 높이(안내 문구, 안전 영역 포함)만큼 아래 여백을 두어 마지막 내용이 가려지지 않게 한다.
-    const observer = new ResizeObserver(() => setHeight(el.offsetHeight + 24));
+    // 토스트가 바 위에 뜨도록 바의 높이(안전 영역 포함)를 --toast-offset으로 알린다.
+    // 바가 없으면 토스트는 아래 가장자리(16px + 안전 영역)에 뜬다.
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => {
+      setHeight(el.offsetHeight + 24);
+      root.style.setProperty("--toast-offset", `${el.offsetHeight + 12}px`);
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--toast-offset");
+    };
   }, []);
   return (
     <>
@@ -271,7 +280,7 @@ export function useToast() {
     [],
   );
   const node = toast ? (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(96px+env(safe-area-inset-bottom))] z-50 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[var(--toast-offset,calc(16px+env(safe-area-inset-bottom)))] z-50 flex justify-center px-4">
       <div
         key={toast.key}
         role="status"

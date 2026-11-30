@@ -77,8 +77,9 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
     // 카카오톡에서는 https 주소만 눌리므로 토스 주소를 먼저 둔다.
     const pay = t.pay;
     const tossMe = pay?.toss_me ?? t.pay_links?.toss_me;
-    const account =
-      pay?.account_number && `${pay.bank ?? ""} ${pay.account_number}`.trim() + (pay.account_holder ? ` (${pay.account_holder})` : "");
+    // 메시지에는 받는 사람이 넣은 모양(하이픈 포함)으로 적는다.
+    const number = view.members.find((m) => m.id === t.to_member_id)?.payout?.account_number ?? pay?.account_number;
+    const account = number && `${pay?.bank ?? ""} ${number}`.trim() + (pay?.account_holder ? ` (${pay.account_holder})` : "");
     const text =
       account || tossMe
         ? [
