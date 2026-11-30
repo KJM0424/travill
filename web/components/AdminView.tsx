@@ -5,6 +5,7 @@ import { findSavedTrip, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/lo
 import { ApiError, getApi, type Contact, type InviteTarget } from "@/lib/api";
 import { useSession } from "@/lib/account";
 import { copyText, tripUrl, won } from "@/lib/format";
+import { canShare, messageWithLink, shareOrCopy } from "@/lib/share";
 import type { TripCtx } from "./TripScreen";
 import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
@@ -62,6 +63,21 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
     return ok;
   }
 
+  // 친구 링크는 이 브라우저에 있을 때만 붙인다(다른 기기에서는 글만).
+  const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
+  const shareToken = raw ? findSavedTrip(tripId)?.share_token : undefined;
+
+  /** 계정이 없는 친구에게는 메시지로 송금을 부탁한다(공유 시트, 없으면 복사). */
+  async function askByMessage(t: (typeof view.transfers)[number]) {
+    const text = messageWithLink(
+      `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`,
+      shareToken ? tripUrl(tripId, shareToken) : null,
+    );
+    const result = await shareOrCopy(text);
+    if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
+    if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+  }
+
   async function remind(id: string) {
     if (await act(`remind-${id}`, (api) => api.remind(tripId, token, id), "재촉 알림을 보냈어요")) {
       // 서버도 같은 송금은 10분에 한 번만 받으므로 그동안 버튼을 막아 둔다.
@@ -103,13 +119,17 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
         ) : (
           <ul className="mt-2">
             {view.transfers.map((t, i) => (
-              <li key={t.id ?? i} className="flex min-h-16 items-start justify-between gap-4 border-b border-line py-3">
-                <div className="min-w-0">
-                  <p className="text-[17px] font-semibold">
+              <li key={t.id ?? i} className="border-b border-line py-3">
+                <div className="flex min-h-11 items-center justify-between gap-4">
+                  <p className="min-w-0 text-[17px] font-semibold">
                     {name.get(t.from_member_id)} <span className="font-normal text-ink-3">→</span> {name.get(t.to_member_id)}
                   </p>
-                  {finalized && t.id && (
-                    <div className="mt-0.5 flex items-center gap-2">
+                  <p className="shrink-0 text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+                </div>
+                {finalized && t.id && (
+                  // 완료 표시(왼쪽)와 알리기(오른쪽)를 떨어뜨려 잘못 누르지 않게 한다.
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <div className="flex items-center gap-2 whitespace-nowrap">
                       <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
                       <button
                         type="button"
@@ -122,26 +142,36 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                         {t.sent_at ? "표시 지우기" : "완료로 표시"}
                       </button>
                     </div>
-                  )}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <p className="text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
-                  {finalized &&
-                    t.id &&
-                    !t.sent_at &&
-                    (linked.has(t.from_member_id) ? (
-                      <button
-                        type="button"
-                        disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
-                        onClick={() => remind(t.id!)}
-                        className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
-                      >
-                        {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
-                      </button>
-                    ) : (
-                      <span className="flex min-h-11 items-center text-[13px] text-ink-3">링크로 알려 주세요</span>
-                    ))}
-                </div>
+                    {!t.sent_at &&
+                      (linked.has(t.from_member_id) ? (
+                        <div className="ml-auto flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => askByMessage(t)}
+                            className="min-h-11 px-2 text-[13px] text-ink-2 underline underline-offset-2"
+                          >
+                            메시지로
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
+                            onClick={() => remind(t.id!)}
+                            className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                          >
+                            {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => askByMessage(t)}
+                          className="ml-auto min-h-11 whitespace-nowrap rounded-lg border border-line px-3 text-[14px] font-semibold text-accent"
+                        >
+                          카톡으로 요청
+                        </button>
+                      ))}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -243,42 +273,52 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
     }
   }
   const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
-  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const sheet = canShare();
 
   async function copy(text: string, done: string) {
     toast((await copyText(text)) ? done : "복사하지 못했어요. 길게 눌러 직접 복사해 주세요.");
   }
 
-  async function share(url: string) {
-    try {
-      await navigator.share({ title: view.trip.name, text: `${view.trip.name} 정산방이에요. 내 이름을 골라 확인해 주세요.`, url });
-    } catch {
-      // 공유 시트를 닫은 경우다.
-    }
+  async function invite(url: string) {
+    const text = messageWithLink(`'${view.trip.name}' 정산이에요. 아래 링크에서 내 몫을 확인해 주세요.`, url);
+    const result = await shareOrCopy(text);
+    if (result === "copied") toast("초대 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
+    if (result === "failed") toast("복사하지 못했어요. 링크만 복사해 주세요.");
   }
 
   return (
     <div className="px-5 pt-6">
-      <h2 className="text-[17px] font-bold">친구에게 링크 보내기</h2>
+      <h2 className="text-[17px] font-bold">일행에게 초대 보내기</h2>
       <p className="mt-1 text-[15px] text-ink-2">
         링크를 받은 친구는 자기 이름을 고르고, 함께하지 않은 결제를 직접 빼요. 확정한 뒤에는 보낼 돈과 계좌를 봐요.
       </p>
       {friendUrl ? (
         <>
-          <p className="mt-4 truncate rounded-xl bg-surface px-4 py-3 text-[14px] text-ink-2">{friendUrl}</p>
+          <Button className="mt-5 w-full" onClick={() => invite(friendUrl)}>
+            {sheet ? "카카오톡으로 초대 보내기" : "초대 메시지 복사"}
+          </Button>
+          <Button variant="secondary" className="mt-2 w-full" onClick={() => copy(friendUrl, "친구 링크를 복사했어요")}>
+            링크만 복사
+          </Button>
+          <p className="mt-3 truncate text-[13px] text-ink-3">{friendUrl}</p>
           <button
             type="button"
             disabled={rotating}
             onClick={rotate}
-            className="-ml-1 mt-1 min-h-11 px-1 text-[14px] text-ink-3 underline underline-offset-2 disabled:opacity-60"
+            className="-ml-1 min-h-11 px-1 text-[14px] text-ink-3 underline underline-offset-2 disabled:opacity-60"
           >
             {rotating ? "만드는 중" : "링크 다시 만들기"}
           </button>
         </>
       ) : (
-        <Notice className="mt-4">
-          이 기기에는 친구 링크가 없어요. 새로 만들면 예전에 보낸 친구 링크는 더 이상 열리지 않아요.
-        </Notice>
+        <>
+          <Notice className="mt-4">
+            이 기기에는 친구 링크가 없어요. 새로 만들면 예전에 보낸 친구 링크는 더 이상 열리지 않아요.
+          </Notice>
+          <Button className="mt-3 w-full" busy={rotating} onClick={rotate}>
+            친구 링크 만들기
+          </Button>
+        </>
       )}
 
       <Members ctx={ctx} />
@@ -296,64 +336,58 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
           </button>
         </section>
       )}
-
-      {!friendUrl && (
-        <BottomBar>
-          <Button className="w-full" busy={rotating} onClick={rotate}>
-            친구 링크 만들기
-          </Button>
-        </BottomBar>
-      )}
-
-      {friendUrl && (
-        <BottomBar>
-          <div className="flex gap-2">
-            <Button className="flex-1" onClick={() => copy(friendUrl, "친구 링크를 복사했어요")}>
-              친구 링크 복사
-            </Button>
-            {canShare && (
-              <Button variant="secondary" className="shrink-0" onClick={() => share(friendUrl)}>
-                공유하기
-              </Button>
-            )}
-          </div>
-        </BottomBar>
-      )}
     </div>
   );
 }
 
-/** 일행 목록: 계정에 연결됐는지와 계정으로 초대. */
+/** 일행 목록(연결됨 표시)과, 접어 둔 "가입한 친구를 계정으로 연결". */
 function Members({ ctx }: { ctx: TripCtx }) {
   const { view } = ctx;
   const session = useSession();
   const [inviting, setInviting] = useState<string | null>(null);
   const target = view.members.find((m) => m.id === inviting);
+  const unlinked = view.members.filter((m) => !m.linked);
   return (
-    <section className="mt-10" aria-labelledby="members-title">
-      <h2 id="members-title" className="text-[17px] font-bold">
-        일행
-      </h2>
-      <p className="mt-0.5 text-[14px] text-ink-3">계정이 연결된 친구는 링크 없이 내 여행과 알림에서 이 정산을 봐요.</p>
-      <ul className="mt-2 border-t border-line">
-        {view.members.map((m) => (
-          <li key={m.id} className="flex min-h-14 items-center justify-between gap-3 border-b border-line">
-            <span className="font-medium">
-              {m.name}
-              {m.id === view.trip.leader_member_id && <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>}
-            </span>
-            {m.linked ? (
-              <Tag tone="ok">연결됨</Tag>
-            ) : (
-              <button type="button" onClick={() => setInviting(m.id)} className="-mr-2 min-h-11 px-2 text-[15px] font-semibold text-accent">
-                계정으로 초대
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+    <>
+      <section className="mt-10" aria-labelledby="members-title">
+        <h2 id="members-title" className="text-[17px] font-bold">
+          일행
+        </h2>
+        <ul className="mt-2 border-t border-line">
+          {view.members.map((m) => (
+            <li key={m.id} className="flex min-h-13 items-center justify-between gap-3 border-b border-line">
+              <span className="font-medium">
+                {m.name}
+                {m.id === view.trip.leader_member_id && <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>}
+              </span>
+              {m.linked && <Tag tone="ok">연결됨</Tag>}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {unlinked.length > 0 && (
+        <details className="group mt-8 border-t border-line pt-1">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3">
+            <span className="text-[15px] font-semibold">가입한 친구를 계정으로 연결</span>
+            <span className="shrink-0 text-[14px] text-accent group-open:hidden">펼치기</span>
+            <span className="hidden shrink-0 text-[14px] text-accent group-open:inline">접기</span>
+          </summary>
+          <p className="text-[14px] text-ink-3">메일은 보내지 않아요. 가입한 친구의 계정에 이 여행이 바로 뜨고 알림이 가요.</p>
+          <ul className="mt-2 border-t border-line">
+            {unlinked.map((m) => (
+              <li key={m.id} className="flex min-h-13 items-center justify-between gap-3 border-b border-line">
+                <span className="font-medium">{m.name}</span>
+                <button type="button" onClick={() => setInviting(m.id)} className="-mr-2 min-h-11 px-2 text-[15px] font-semibold text-accent">
+                  연결하기
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {target && <InviteSheet ctx={ctx} memberId={target.id} memberName={target.name} loggedIn={Boolean(session)} onClose={() => setInviting(null)} />}
-    </section>
+    </>
   );
 }
 
@@ -403,16 +437,16 @@ function InviteSheet({
       const api = await getApi();
       const next = await api.invite(tripId, token, target);
       await run(async () => next);
-      toast(`${memberName}님을 초대했어요`);
+      toast(`${memberName}님을 계정과 연결했어요`);
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "초대하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+      setError(e instanceof ApiError ? e.message : "연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       setBusy(null);
     }
   }
 
   return (
-    <Sheet title={`${memberName}님을 계정으로 초대`} onClose={onClose}>
+    <Sheet title={`${memberName}님을 계정과 연결`} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -433,7 +467,7 @@ function InviteSheet({
           />
         </Field>
         <Button type="submit" className="mt-3 w-full" busy={busy === "email"}>
-          초대하기
+          연결하기
         </Button>
       </form>
       {loggedIn && (

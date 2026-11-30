@@ -6,6 +6,7 @@ import { getApi, type AppNotification, type Me, type MyTrip } from "@/lib/api";
 import { dateRange, won } from "@/lib/format";
 import { notifyMeChanged } from "@/lib/account";
 import { Skeleton } from "./ui";
+import HeroImage from "./HeroImage";
 
 const SKELETON_AFTER_MS = 300;
 const NOTES_SHOWN = 5;
@@ -182,6 +183,7 @@ function TripList({ trips }: { trips: MyTrip[] }) {
 function FirstTrip() {
   return (
     <section className="mt-8" aria-labelledby="first-trip">
+      <HeroImage className="mb-6" />
       <h2 id="first-trip" className="text-[20px] font-bold leading-snug">
         첫 여행을 만들어 볼까요
       </h2>
