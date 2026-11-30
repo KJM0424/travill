@@ -34,20 +34,57 @@ def is_uuid(value: str) -> bool:
 
 def resolve(repo: TripRepo, trip_id: str, token: str | None) -> tuple[Role, TripState]:
     """토큰으로 역할을 정한다. 여행이 없거나 토큰이 틀리면 둘 다 404."""
-    if not token or not is_uuid(trip_id):
+    return resolve_access(repo, trip_id, token, None)
+
+
+def resolve_access(
+    repo: TripRepo, trip_id: str, token: str | None, user_id: str | None
+) -> tuple[Role, TripState]:
+    """x-trip-token 또는 로그인한 계정으로 역할을 정한다. 둘 다 오면 더 높은 권한. 아니면 404."""
+    if (not token and not user_id) or not is_uuid(trip_id):
         raise _not_found()
     state = repo.get_state(trip_id)
     if state is None:
         raise _not_found()
+    roles = set()
+    if token:
+        roles.add(token_role(state, token))
+    if user_id:
+        roles.add(account_role(state, user_id))
+    if "admin" in roles:
+        return "admin", state
+    if "member" in roles:
+        return "member", state
+    raise _not_found()
+
+
+def token_role(state: TripState, token: str) -> Role | None:
+    """토큰이 맞으면 그 역할."""
     digest = hash_token(token)
     # 두 해시를 모두 비교해 어느 쪽이 맞았는지 시간 차로 드러나지 않게 한다.
     is_admin = hmac.compare_digest(digest, state.trip.admin_token_hash)
     is_member = hmac.compare_digest(digest, state.trip.share_token_hash)
     if is_admin:
-        return "admin", state
+        return "admin"
     if is_member:
-        return "member", state
-    raise _not_found()
+        return "member"
+    return None
+
+
+def account_role(state: TripState, user_id: str) -> Role | None:
+    """주인이면 admin, 묶인 일행이면 member."""
+    if state.trip.owner_user_id == user_id:
+        return "admin"
+    if any(m.user_id == user_id for m in state.members):
+        return "member"
+    return None
+
+
+def linked_member_id(state: TripState, user_id: str | None) -> str | None:
+    """그 계정에 묶인 일행의 id."""
+    if not user_id:
+        return None
+    return next((m.id for m in state.members if m.user_id == user_id), None)
 
 
 def require_admin(role: Role) -> None:

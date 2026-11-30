@@ -5,7 +5,15 @@ import threading
 from datetime import datetime
 from typing import Any
 
-from app.repo.base import ExpenseRow, MemberRow, TransferRow, TripRow, TripState
+from app.repo.base import (
+    ExpenseRow,
+    MemberRow,
+    Notification,
+    Profile,
+    TransferRow,
+    TripRow,
+    TripState,
+)
 
 
 class MemoryRepo:
@@ -15,6 +23,8 @@ class MemoryRepo:
         self._members: dict[str, list[MemberRow]] = {}
         self._expenses: dict[str, dict[str, ExpenseRow]] = {}
         self._transfers: dict[str, list[TransferRow]] = {}
+        self._profiles: dict[str, Profile] = {}
+        self._notifications: list[Notification] = []
 
     def create_trip(self, trip: TripRow, members: list[MemberRow]) -> None:
         """여행과 사람을 만든다."""
@@ -94,3 +104,74 @@ class MemoryRepo:
             for transfer in self._transfers[trip_id]:
                 if transfer.id == transfer_id:
                     transfer.sent_at = sent_at
+
+    # ---------- 계정 ----------
+
+    def accounts_ready(self) -> bool:
+        """메모리는 늘 준비돼 있다."""
+        return True
+
+    def upsert_profile(self, profile: Profile) -> None:
+        """가입한 계정의 이메일과 이름."""
+        with self._lock:
+            self._profiles[profile.user_id] = copy.deepcopy(profile)
+
+    def profile_by_email(self, email: str) -> Profile | None:
+        """이메일로 계정 찾기."""
+        with self._lock:
+            found = next((p for p in self._profiles.values() if p.email == email), None)
+            return copy.deepcopy(found)
+
+    def profiles(self, user_ids: list[str]) -> list[Profile]:
+        """여러 계정."""
+        with self._lock:
+            return [copy.deepcopy(self._profiles[i]) for i in user_ids if i in self._profiles]
+
+    def set_trip_owner(self, trip_id: str, user_id: str) -> None:
+        """여행의 주인."""
+        with self._lock:
+            self._trips[trip_id].owner_user_id = user_id
+
+    def link_member(self, trip_id: str, member_id: str, user_id: str) -> None:
+        """일행을 계정에 묶는다."""
+        with self._lock:
+            for member in self._members[trip_id]:
+                if member.user_id == user_id:
+                    member.user_id = None
+            for member in self._members[trip_id]:
+                if member.id == member_id:
+                    member.user_id = user_id
+
+    def user_trips(self, user_id: str, limit: int = 50) -> list[TripState]:
+        """최근 만든 순(넣은 순서의 반대)."""
+        with self._lock:
+            ids = [
+                tid
+                for tid, trip in self._trips.items()
+                if trip.owner_user_id == user_id or any(m.user_id == user_id for m in self._members[tid])
+            ]
+        states = [self.get_state(tid) for tid in reversed(ids)]
+        return [s for s in states if s is not None][:limit]
+
+    def add_notifications(self, items: list[Notification]) -> None:
+        """알림을 넣는다."""
+        with self._lock:
+            self._notifications.extend(copy.deepcopy(items))
+
+    def notifications(self, user_id: str, limit: int = 50) -> list[Notification]:
+        """최근 알림."""
+        with self._lock:
+            mine = [n for n in self._notifications if n.user_id == user_id]
+            mine.sort(key=lambda n: n.created_at, reverse=True)
+            result = copy.deepcopy(mine[:limit])
+            for n in result:
+                trip = self._trips.get(n.trip_id or "")
+                n.trip_name = trip.name if trip else None
+            return result
+
+    def mark_read(self, user_id: str, read_at: datetime) -> None:
+        """안 읽은 알림을 모두 읽음으로."""
+        with self._lock:
+            for n in self._notifications:
+                if n.user_id == user_id and n.read_at is None:
+                    n.read_at = read_at

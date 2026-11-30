@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from pydantic import ValidationError
 
@@ -68,7 +69,7 @@ def _new_id() -> str:
 # ---------- 여행 만들기 ----------
 
 
-def create_trip(repo: TripRepo, req: CreateTripRequest) -> CreateTripResponse:
+def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | None = None) -> CreateTripResponse:
     """요청을 core 규칙으로 검증하고 여행을 만든다. 토큰 원문은 이 응답으로만 나간다."""
     name = req.name.strip()
     if not name:
@@ -91,7 +92,7 @@ def create_trip(repo: TripRepo, req: CreateTripRequest) -> CreateTripResponse:
         )
     except ValidationError as exc:
         raise _invalid(_safe_core_message(exc)) from None
-    return _insert_trip(repo, trip, payout, is_demo=False)
+    return _insert_trip(repo, trip, payout, is_demo=False, owner_user_id=owner_user_id)
 
 
 def create_demo_trip(repo: TripRepo) -> CreateTripResponse:
@@ -123,11 +124,14 @@ def to_prepaid(trip: Trip) -> Trip:
 
 
 def _insert_trip(
-    repo: TripRepo, trip: Trip, payout: dict[str, Any] | None, *, is_demo: bool
+    repo: TripRepo, trip: Trip, payout: dict[str, Any] | None, *, is_demo: bool, owner_user_id: str | None = None
 ) -> CreateTripResponse:
     trip_id = _new_id()
     members = [MemberRow(_new_id(), trip_id, n, i) for i, n in enumerate(trip.members)]
     ids = {m.name: m.id for m in members}
+    if owner_user_id:
+        # 주인으로 기록하고 총무 일행을 그 계정에 묶는다.
+        members[trip.members.index(trip.leader)].user_id = owner_user_id
     admin_token, share_token = new_token(), new_token()
     repo.create_trip(
         TripRow(
@@ -141,6 +145,7 @@ def _insert_trip(
             admin_token_hash=hash_token(admin_token),
             share_token_hash=hash_token(share_token),
             is_demo=is_demo,
+            owner_user_id=owner_user_id,
         ),
         members,
     )
@@ -229,7 +234,7 @@ def to_core_trip(state: TripState) -> Trip:
     )
 
 
-def build_view(state: TripState, role: Role) -> TripView:
+def build_view(state: TripState, role: Role, my_member_id: str | None = None) -> TripView:
     """TripView를 조립한다. open이면 송금은 미리 보기이고 id가 없다."""
     state.members.sort(key=lambda m: m.position)
     position = {m.id: m.position for m in state.members}
@@ -261,8 +266,10 @@ def build_view(state: TripState, role: Role) -> TripView:
             status=state.trip.status,
             is_demo=state.trip.is_demo,
             payout=PayoutOut(**state.trip.payout) if state.trip.payout else None,
+            owned=state.trip.owner_user_id is not None,
         ),
-        members=[MemberOut(id=m.id, name=m.name) for m in state.members],
+        members=[MemberOut(id=m.id, name=m.name, linked=m.user_id is not None) for m in state.members],
+        my_member_id=my_member_id,
         expenses=[
             ExpenseOut(
                 id=e.expense_id,
@@ -298,11 +305,27 @@ def build_view(state: TripState, role: Role) -> TripView:
                 amount=amount,
                 sent_at=sent_at,
                 message=_message(trip, names, sender, receiver, amount),
+                pay_links={"toss": toss_link(state, receiver, amount)},
             )
             for tid, sender, receiver, amount, sent_at in transfers
         ],
         readiness_errors=readiness_errors(trip),
     )
+
+
+def toss_link(state: TripState, receiver_id: str, amount: int) -> str | None:
+    """받는 사람의 계좌가 있을 때 토스 송금 화면 주소. 지금은 총무의 payout만 있다.
+
+    이 주소 형식은 공식 문서로 확인하지 못했다(docs/design-accounts.md 4장).
+    """
+    payout = state.trip.payout or {}
+    if receiver_id != state.trip.leader_member_id or not payout.get("bank") or not payout.get("account_number"):
+        return None
+    digits = "".join(c for c in payout["account_number"] if c.isdigit())
+    if not digits:
+        return None
+    query = urlencode({"amount": amount, "bank": payout["bank"], "accountNo": digits, "origin": "qr"})
+    return f"supertoss://send?{query}"
 
 
 def _message(trip: Trip, names: dict[str, str], sender: str, receiver: str, amount: int) -> str:

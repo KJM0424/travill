@@ -81,11 +81,13 @@ class TripOut(BaseModel):
     status: Literal["open", "finalized"]
     is_demo: bool
     payout: PayoutOut | None
+    owned: bool = False
 
 
 class MemberOut(BaseModel):
     id: str
     name: str
+    linked: bool = False
 
 
 class ExpenseOut(BaseModel):
@@ -117,6 +119,7 @@ class TransferOut(BaseModel):
     amount: int
     sent_at: datetime | None
     message: str
+    pay_links: dict[str, str | None] = {"toss": None}
 
 
 class TripView(BaseModel):
@@ -128,8 +131,85 @@ class TripView(BaseModel):
     balances: list[BalanceOut]
     transfers: list[TransferOut]
     readiness_errors: list[str]
+    my_member_id: str | None = None
 
 
 class ErrorBody(BaseModel):
     error_code: str
     message: str
+
+
+# ---------- 계정 (docs/design-accounts.md) ----------
+
+
+class SignupRequest(_Request):
+    email: str
+    password: str
+    display_name: str
+
+
+class LoginRequest(_Request):
+    email: str
+    password: str
+
+
+class RefreshRequest(_Request):
+    refresh_token: str
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    display_name: str
+
+
+class SessionOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    user: UserOut
+
+
+class MyTrip(BaseModel):
+    trip_id: str
+    name: str
+    start_date: date
+    end_date: date
+    status: Literal["open", "finalized"]
+    role: Literal["admin", "member"]
+    member_id: str | None
+    member_name: str | None
+    diff: int
+    pending_transfers: int
+
+
+class MeOut(BaseModel):
+    user: UserOut
+    unread: int
+    trips: list[MyTrip]
+
+
+class ClaimRequest(_Request):
+    member_id: str | None = None
+
+
+class InviteRequest(_Request):
+    member_id: str
+    email: str | None = None
+    user_id: str | None = None
+
+
+class ContactOut(BaseModel):
+    user_id: str
+    display_name: str
+    email_hint: str
+
+
+class NotificationOut(BaseModel):
+    id: str
+    kind: str
+    trip_id: str | None
+    trip_name: str | None
+    message: str
+    created_at: datetime
+    read: bool
