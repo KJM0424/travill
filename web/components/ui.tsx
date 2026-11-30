@@ -82,6 +82,9 @@ export function BottomBar({ children }: { children: ReactNode }) {
   );
 }
 
+// 열린 시트의 쌓인 순서. 시트 위에 확인 시트가 뜨면 맨 위 시트만 Tab과 Esc를 받는다.
+const sheetStack: symbol[] = [];
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
@@ -108,6 +111,8 @@ export function Sheet({
     close.current = onClose;
   }, [onClose]);
   useEffect(() => {
+    const me = Symbol("sheet");
+    sheetStack.push(me);
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -115,6 +120,7 @@ export function Sheet({
     const firstField = root?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled])");
     (firstField ?? heading.current)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (sheetStack[sheetStack.length - 1] !== me) return;
       if (e.key === "Escape") {
         close.current();
         return;
@@ -135,6 +141,7 @@ export function Sheet({
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      sheetStack.splice(sheetStack.indexOf(me), 1);
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
       if (opener?.isConnected) opener.focus();

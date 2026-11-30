@@ -10,7 +10,7 @@ import { hasPayout } from "@/lib/payout";
 import SendTransfer from "./SendTransfer";
 import PayoutForm from "./PayoutForm";
 import type { TripCtx } from "./TripScreen";
-import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
+import { BottomBar, Button, ConfirmSheet, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
 
 const REMIND_COOLDOWN_MS = 10 * 60 * 1000;
@@ -51,6 +51,7 @@ export default function AdminView({ ctx }: { ctx: TripCtx }) {
 function SettleTab({ ctx }: { ctx: TripCtx }) {
   const { view, tripId, token, run, toast } = ctx;
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<"finalize" | "reopen" | null>(null);
   const name = new Map(view.members.map((m) => [m.id, m.name]));
   const finalized = view.trip.status === "finalized";
   const sentCount = view.transfers.filter((t) => t.sent_at).length;
@@ -296,10 +297,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
             variant="secondary"
             className="w-full"
             busy={busy === "reopen"}
-            onClick={() => {
-              if (window.confirm("확정을 취소할까요? 송금 완료 표시도 지워져요."))
-                act("reopen", (api) => api.reopen(tripId, token), "확정을 취소했어요");
-            }}
+            onClick={() => setConfirming("reopen")}
           >
             확정 취소
           </Button>
@@ -310,13 +308,32 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
               className="w-full"
               busy={busy === "finalize"}
               disabled={view.readiness_errors.length > 0}
-              onClick={() => act("finalize", (api) => api.finalize(tripId, token), "정산을 확정했어요")}
+              onClick={() => setConfirming("finalize")}
             >
               정산 확정하기
             </Button>
           </>
         )}
       </BottomBar>
+      {confirming === "finalize" && (
+        <ConfirmSheet
+          title="정산을 확정할까요?"
+          body="확정하면 결제와 참여를 바꿀 수 없어요. 송금 금액이 정해져요."
+          confirmLabel="확정하기"
+          onConfirm={() => act("finalize", (api) => api.finalize(tripId, token), "정산을 확정했어요")}
+          onClose={() => setConfirming(null)}
+        />
+      )}
+      {confirming === "reopen" && (
+        <ConfirmSheet
+          title="확정을 취소할까요?"
+          body="송금 완료 표시도 지워지고, 결제를 다시 고칠 수 있어요."
+          confirmLabel="확정 취소"
+          danger
+          onConfirm={() => act("reopen", (api) => api.reopen(tripId, token), "확정을 취소했어요")}
+          onClose={() => setConfirming(null)}
+        />
+      )}
     </div>
   );
 }
@@ -329,10 +346,15 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
   const shareToken = saved?.share_token;
   const [rotating, setRotating] = useState(false);
 
+  const [confirmRotate, setConfirmRotate] = useState(false);
+
   async function rotate() {
     if (rotating) return;
-    if (shareToken && !window.confirm("새 링크를 만들면 지금 친구들이 가진 링크는 더 이상 열리지 않아요. 새 링크를 다시 보내야 해요. 만들까요?"))
+    // 이미 친구 링크가 있으면 예전 링크가 막힌다는 확인 시트를 먼저 띄운다.
+    if (shareToken && !confirmRotate) {
+      setConfirmRotate(true);
       return;
+    }
     setRotating(true);
     try {
       const api = await getApi();
@@ -415,6 +437,16 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
             총무 링크 복사
           </button>
         </section>
+      )}
+      {confirmRotate && (
+        <ConfirmSheet
+          title="친구 링크를 다시 만들까요?"
+          body="새 링크를 만들면 지금 친구들이 가진 링크는 더 이상 열리지 않아요. 새 링크를 다시 보내야 해요."
+          confirmLabel="다시 만들기"
+          danger
+          onConfirm={rotate}
+          onClose={() => setConfirmRotate(false)}
+        />
       )}
     </div>
   );

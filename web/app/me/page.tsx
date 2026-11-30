@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, getApi, type Friend, type Payout } from "@/lib/api";
 import { useMe } from "@/lib/account";
 import PayoutForm from "@/components/PayoutForm";
-import { Button, Field, inputClass, Loading, Skeleton, useToast } from "@/components/ui";
+import { Button, ConfirmSheet, Field, inputClass, Loading, Skeleton, useToast } from "@/components/ui";
 
 /** 내 정보: 계정의 기본 받을 계좌와 친구. */
 export default function MePage() {
@@ -86,6 +86,7 @@ function Friends({ toast }: { toast: (t: string) => void }) {
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Friend | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -113,9 +114,12 @@ function Friends({ toast }: { toast: (t: string) => void }) {
     setError(null);
     try {
       const api = await getApi();
-      setFriends(await api.addFriend(email.trim()));
+      const before = Array.isArray(friends) ? friends.length : 0;
+      const next = await api.addFriend(email.trim());
+      setFriends(next);
       setEmail("");
-      toast("친구로 등록했어요");
+      // 이미 친구면 서버는 목록만 돌려준다(개수가 그대로).
+      toast(next.length > before ? "친구로 등록했어요" : "이미 친구예요");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "등록하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
@@ -124,7 +128,7 @@ function Friends({ toast }: { toast: (t: string) => void }) {
   }
 
   async function remove(f: Friend) {
-    if (busy || !window.confirm(`${f.display_name}님을 친구에서 뺄까요?`)) return;
+    if (busy) return;
     setBusy(f.user_id);
     try {
       const api = await getApi();
@@ -178,14 +182,25 @@ function Friends({ toast }: { toast: (t: string) => void }) {
               <button
                 type="button"
                 disabled={busy === f.user_id}
-                onClick={() => remove(f)}
-                className="-mr-2 min-h-11 shrink-0 px-2 text-[14px] text-ink-3 disabled:opacity-50"
+                onClick={() => setRemoving(f)}
+                aria-label={`${f.display_name}님을 친구에서 빼기`}
+                className="-mr-2 min-h-11 min-w-11 shrink-0 px-2 text-[14px] text-ink-2 disabled:opacity-50"
               >
                 빼기
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {removing && (
+        <ConfirmSheet
+          title="친구에서 뺄까요?"
+          body={`${removing.display_name}님과 서로의 친구 목록에서 빠져요.`}
+          confirmLabel="빼기"
+          danger
+          onConfirm={() => remove(removing)}
+          onClose={() => setRemoving(null)}
+        />
       )}
     </section>
   );

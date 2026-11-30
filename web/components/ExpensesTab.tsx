@@ -6,9 +6,11 @@ import { CATEGORY_LABEL, dayLabel, timeLabel, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
 import { useIsTouch } from "@/lib/device";
 import { OUTSIDE_TRIP_WARNING, splitWarnings } from "@/lib/warnings";
-import { BottomBar, Button, Chip, Empty, Field, inputClass, Notice, Sheet, Spinner, Tag } from "./ui";
+import { BottomBar, Button, Chip, ConfirmSheet, Empty, Field, inputClass, Notice, Sheet, Spinner, Tag } from "./ui";
 
 const UPLOAD_CONCURRENCY = 3;
+// 서버와 같은 상한(1억 원).
+const MAX_AMOUNT = 100_000_000;
 
 interface UploadItem {
   key: number;
@@ -309,7 +311,7 @@ function ExpenseRow({
 
 /** 결제를 직접 추가하거나(expense 없음) 고치는 시트. */
 function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expense; onClose: () => void }) {
-  const { view, tripId, token, run, toast } = ctx;
+  const { view, tripId, token, runForSheet, toast } = ctx;
   const [merchant, setMerchant] = useState(expense?.merchant_name ?? "");
   const [amount, setAmount] = useState(expense ? String(expense.amount) : "");
   const [date, setDate] = useState(expense?.paid_at?.slice(0, 10) ?? view.trip.start_date);
@@ -319,27 +321,36 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
   const [who, setWho] = useState<string[]>(expense?.participant_ids ?? view.members.map((m) => m.id));
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ merchant?: string; amount?: string; who?: string }>({});
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // 서버가 거절한 이유는 입력을 그대로 둔 동안만 저장 버튼 위에 남는다(고치면 사라진다).
+  const fieldsKey = JSON.stringify([merchant, amount, date, time, category, payer, who]);
+  const [serverError, setServerError] = useState<{ text: string; key: string } | null>(null);
 
   function toggle(id: string) {
     setWho(who.includes(id) ? who.filter((x) => x !== id) : view.members.map((m) => m.id).filter((x) => x === id || who.includes(x)));
   }
 
   async function act(key: string, fn: Parameters<TripCtx["run"]>[0], done: string) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(key);
-    const ok = await run(fn);
+    const failed = await runForSheet(fn);
     setBusy(null);
-    if (ok) {
-      toast(done);
-      onClose();
+    if (failed) {
+      setServerError({ text: failed, key: fieldsKey });
+      return false;
     }
+    toast(done);
+    onClose();
+    return true;
   }
 
   function save() {
     const value = Number(amount.replace(/[,\s원]/g, ""));
     const found: typeof errors = {};
     if (!merchant.trim()) found.merchant = "어디서 썼는지 적어 주세요.";
-    if (!amount.trim() || !Number.isInteger(value) || value < 0) found.amount = "금액을 숫자로 적어 주세요.";
+    if (!amount.trim() || !Number.isInteger(value)) found.amount = "금액을 숫자로 적어 주세요.";
+    else if (value < 1) found.amount = "0원보다 큰 금액을 적어 주세요.";
+    else if (value > MAX_AMOUNT) found.amount = "금액은 1억 원 이하로 적어 주세요.";
     if (who.length === 0) found.who = "함께한 사람을 한 명 이상 골라 주세요.";
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -360,13 +371,21 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
   }
 
   return (
+    <>
     <Sheet
       title={expense ? "결제 고치기" : "결제 직접 추가"}
       onClose={onClose}
       footer={
-        <Button className="w-full" busy={busy === "save"} onClick={save}>
-          {expense ? "저장" : "추가"}
-        </Button>
+        <>
+          {serverError && serverError.key === fieldsKey && (
+            <p role="alert" className="mb-3 rounded-xl bg-bad-soft px-4 py-3 text-[15px] text-bad">
+              {serverError.text}
+            </p>
+          )}
+          <Button className="w-full" busy={busy === "save"} onClick={save}>
+            {expense ? "저장" : "추가"}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-5 pt-2">
@@ -454,10 +473,7 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
               variant="danger"
               className="flex-1"
               busy={busy === "delete"}
-              onClick={() => {
-                if (window.confirm("이 결제를 지울까요? 되돌릴 수 없어요."))
-                  act("delete", (api) => api.deleteExpense(tripId, token, expense.id), "결제를 지웠어요");
-              }}
+              onClick={() => setConfirmDelete(true)}
             >
               삭제
             </Button>
@@ -465,6 +481,17 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
         )}
       </div>
     </Sheet>
+      {confirmDelete && expense && (
+        <ConfirmSheet
+          title="이 결제를 지울까요?"
+          body={`${expense.merchant_name} ${won(expense.amount)}을 지워요. 되돌릴 수 없어요.`}
+          confirmLabel="삭제"
+          danger
+          onConfirm={() => act("delete", (api) => api.deleteExpense(tripId, token, expense.id), "결제를 지웠어요")}
+          onClose={() => setConfirmDelete(false)}
+        />
+      )}
+    </>
   );
 }
 
