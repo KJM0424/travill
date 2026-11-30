@@ -163,7 +163,7 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
           <Empty
             title="아직 결제가 없어요"
             action={
-              !finalized && !view.trip.is_demo && !uploading ? (
+              !finalized && !uploading ? (
                 <div className="flex justify-center gap-2">
                   {touch && (
                     <Button variant="secondary" onClick={() => cameraInput.current?.click()}>
@@ -177,7 +177,7 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
               ) : undefined
             }
           >
-            {view.trip.is_demo ? "직접 추가로 결제를 넣어 보세요." : "영수증 사진을 올리면 AI가 읽어서 여기에 채워요."}
+            영수증 사진을 올리면 AI가 읽어서 여기에 채워요.
           </Empty>
         </div>
       ) : (
@@ -225,14 +225,14 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
           ) : (
             <div className="flex gap-2">
               {touch && (
-                <Button className="flex-1 whitespace-nowrap px-3 text-[15px]" disabled={view.trip.is_demo} onClick={() => cameraInput.current?.click()}>
+                <Button className="flex-1 whitespace-nowrap px-3 text-[15px]" onClick={() => cameraInput.current?.click()}>
                   카메라로 찍기
                 </Button>
               )}
               <Button
                 variant={touch ? "secondary" : "primary"}
                 className={touch ? "flex-1 whitespace-nowrap px-3 text-[15px]" : "flex-1"}
-                disabled={view.trip.is_demo}
+               
                 onClick={() => fileInput.current?.click()}
               >
                 {touch ? "사진 고르기" : "영수증 올리기"}
@@ -242,7 +242,6 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
               </Button>
             </div>
           )}
-          {view.trip.is_demo && <p className="mt-2 text-[13px] text-ink-3">예시 여행에서는 사진을 올릴 수 없어요.</p>}
         </BottomBar>
       )}
 

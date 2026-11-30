@@ -228,9 +228,6 @@ export default function TripScreen() {
         <p className="mt-0.5 text-[15px] text-ink-3">
           {dateRange(view.trip.start_date, view.trip.end_date)}, {view.members.length}명
         </p>
-        {view.trip.is_demo && (
-          <p className="mt-3 text-[14px] text-ink-2">예시 여행이에요. 마음껏 바꿔 봐도 되고, 사진 올리기만 막혀 있어요.</p>
-        )}
         {!session && view.role === "admin" && <LoginHint />}
       </header>
       {view.role === "admin" ? <AdminView ctx={ctx} /> : <MemberView ctx={ctx} />}

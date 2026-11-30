@@ -22,12 +22,15 @@ export function useSession() {
 export function useMe() {
   const session = useSession();
   const [me, setMe] = useState<Me | null>(null);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     if (!getSession()) return;
     try {
       const api = await getApi();
       setMe(await api.me());
+      setFailed(false);
     } catch {
+      setFailed(true);
       // 다음 차례에 다시 받는다. 세션이 끝났으면 api가 로그아웃 상태로 돌린다.
     }
   }, []);
@@ -48,7 +51,7 @@ export function useMe() {
       window.removeEventListener(ME_CHANGED, tick);
     };
   }, [session, load]);
-  return { me: session ? me : null, session, reload: load };
+  return { me: session ? me : null, failed: Boolean(session) && failed, session, reload: load };
 }
 
 /** 로그인 뒤 돌아올 주소(토큰이 든 #k= 포함)를 탭 안에만 기억한다. 서버로 보내지 않는다. */

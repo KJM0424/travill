@@ -171,7 +171,6 @@ const UNKNOWN_ERROR_MESSAGE = "문제가 생겼어요. 잠시 뒤 다시 시도�
 
 export interface Api {
   createTrip(body: CreateTripRequest): Promise<CreateTripResponse>;
-  createDemoTrip(): Promise<CreateTripResponse>;
   getTrip(tripId: string, token: string): Promise<TripView>;
   uploadReceipt(tripId: string, token: string, file: File): Promise<TripView>;
   addExpense(tripId: string, token: string, body: ExpenseInput): Promise<TripView>;
@@ -332,7 +331,6 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
 
   return {
     createTrip: (body) => request("POST", "/api/trips", { json: body, wakes: true }),
-    createDemoTrip: () => request("POST", "/api/demo-trip", { wakes: true }),
     getTrip: (id, token) => request("GET", trip(id), { token, wakes: true }),
     uploadReceipt: (id, token, file) => {
       const form = new FormData();
@@ -399,7 +397,15 @@ export async function getApi(): Promise<Api> {
     cached = createHttpApi(base);
   } else {
     const { createFakeApi, browserStore } = await import("./fake-api");
-    cached = createFakeApi(browserStore());
+    // 느린 응답을 확인할 때 localStorage의 travill.fake-delay-ms로 지연을 바꿀 수 있다(가짜 API에서만).
+    let delayMs: number | undefined;
+    try {
+      const v = Number(window.localStorage.getItem("travill.fake-delay-ms"));
+      if (v > 0) delayMs = v;
+    } catch {
+      // 기본 지연을 쓴다.
+    }
+    cached = createFakeApi(browserStore(), delayMs ? { delayMs } : {});
   }
   return cached;
 }
