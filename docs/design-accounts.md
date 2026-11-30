@@ -60,6 +60,7 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 
 - 여행 접근은 `x-trip-token` **또는** Bearer. Bearer면 주인은 `admin`, 묶인 일행은 `member`, 아니면 404 `TRIP_NOT_FOUND`. 둘 다 오면 더 높은 권한을 쓴다.
 - `POST /api/trips`에 Bearer가 있으면 주인(`owner_user_id`)으로 기록하고 총무 일행을 그 계정에 묶는다. 응답은 지금과 같다(토큰 두 개도 그대로 준다).
+- `POST /api/trips`의 선택 필드 `me`(만든 사람의 일행 이름): Bearer가 있고 `me`가 `members` 안에 있으면 총무 일행 대신 그 일행을 만든 계정에 묶는다(주인 기록은 그대로). `members`에 없으면 422 `INVALID_REQUEST`. Bearer가 없으면 무시한다.
 - `TripView`에 더한다(기존 필드는 그대로): `members[].linked`(계정에 묶였는지), `my_member_id`(Bearer로 왔고 묶인 일행이 있으면 그 id, 아니면 `null`), `trip.owned`(주인이 있는 여행인지), `transfers[].pay_links`.
 
 | 메서드와 경로 | 권한 | 설명 |

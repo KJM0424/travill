@@ -301,3 +301,26 @@ def test_notification_failure_does_not_fail_request(client, monkeypatch):
 
     monkeypatch.setattr(client.app.state.repo, "add_notifications", boom)
     assert client.post(f"/api/trips/{body['trip_id']}/reopen", headers=a).status_code == 200
+
+
+# ---------- POST /api/trips의 me ----------
+
+
+def test_create_trip_links_me_instead_of_leader(client):
+    headers, _ = signup(client, email="narae@example.com", name="나래")
+    body, view, ids = owned_trip(client, headers, me="나래")
+    assert view["role"] == "admin" and view["trip"]["owned"] is True
+    assert view["my_member_id"] == ids["나래"]
+    assert {m["name"]: m["linked"] for m in view["members"]} == {"가람": False, "나래": True, "다온": False}
+
+
+def test_create_trip_me_not_in_members_is_422(client):
+    headers, _ = signup(client)
+    response = client.post("/api/trips", json={**TRIP, "me": "라온"}, headers=headers)
+    assert response.status_code == 422
+    assert response.json() == {"error_code": "INVALID_REQUEST", "message": "입력을 확인해 주세요."}
+
+
+def test_create_trip_me_ignored_without_login(client):
+    response = client.post("/api/trips", json={**TRIP, "me": "라온"})
+    assert response.status_code == 201

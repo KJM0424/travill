@@ -25,6 +25,7 @@ class CreateTripRequest(_Request):
     members: list[str]
     leader: str
     payout: PayoutIn | None = None
+    me: str | None = None
 
 
 class CreateTripResponse(BaseModel):
