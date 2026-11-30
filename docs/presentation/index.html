@@ -59,6 +59,8 @@
     border: 1px solid var(--line); border-radius: 14px; background: var(--soft); margin-bottom: 8px;
   }
   .phone.sm, .phone.sm img { width: 170px; }
+  .phone.xs, .phone.xs img { width: 150px; }
+  .phone.xs img { height: 325px; }
   .phone.sm img { height: 368px; }
   .tradeoff { display: grid; grid-template-columns: 220px 1fr 1fr; gap: 0; font-size: 18px; }
   .tradeoff > div { padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -123,12 +125,14 @@
     <span class="step">각자 보내기</span>
   </div>
   <div class="phones">
-    <div class="phone sm"><img src="../screenshots/02-new-members.png" alt="여행 만들기">여행 만들기</div>
-    <div class="phone sm"><img src="../screenshots/03-upload.png" alt="영수증 올리기">영수증 올리기(AI가 읽음)</div>
-    <div class="phone sm"><img src="../screenshots/05-share.png" alt="공유">링크 공유·계정 초대</div>
-    <div class="phone sm"><img src="../screenshots/06-friend.png" alt="친구 화면">친구: 빠졌어요 표시</div>
-    <div class="phone sm"><img src="../screenshots/08-send-sheet.png" alt="보내기">받는 사람에게 보내기</div>
+    <div class="phone xs"><img src="../screenshots/01-home.png" alt="첫 화면">첫 화면</div>
+    <div class="phone xs"><img src="../screenshots/02-new-members.png" alt="여행 만들기">여행 만들기</div>
+    <div class="phone xs"><img src="../screenshots/03-upload.png" alt="영수증 올리기">영수증 올리기(AI가 읽음)</div>
+    <div class="phone xs"><img src="../screenshots/05-share.png" alt="공유">링크 공유·계정 초대</div>
+    <div class="phone xs"><img src="../screenshots/06-friend.png" alt="친구 화면">친구: 빠졌어요 표시</div>
+    <div class="phone xs"><img src="../screenshots/08-send-sheet.png" alt="보내기">받는 사람에게 보내기</div>
   </div>
+  <p class="muted" style="font-size:16px;text-align:center;margin-top:14px">시연 영상은 실제 배포 화면을 Playwright로 자동 조작해 찍었다</p>
   <div class="num">3</div>
 </section>
 
@@ -226,8 +230,8 @@
       </div>
     </div>
     <div class="phones" style="flex:none">
+      <div class="phone sm"><img src="../screenshots/04-expenses.png" alt="결제 내역">AI가 만든 결제 내역</div>
       <div class="phone sm"><img src="../screenshots/07-settle.png" alt="정산">정산 확정 뒤</div>
-      <div class="phone sm"><img src="../screenshots/08-send-sheet.png" alt="보내기">보내기 시트</div>
     </div>
   </div>
   <div class="tradeoff" style="margin-top:10px">
@@ -241,27 +245,35 @@
 <section class="slide">
   <div class="tag">3. 개발 관점의 설계 판단 · 받을 계좌 보호</div>
   <h1>링크를 아는 사람이 남의 계좌를 바꾸면 돈이 엉뚱한 곳으로 간다</h1>
-  <div class="row">
-    <div class="col box">
-      <h2>(e) 누가 바꿀 수 있나</h2>
-      <table style="font-size:18px">
-        <tr><th>받을 계좌의 주인</th><th>바꿀 수 있는 사람</th></tr>
-        <tr><td>계정에 묶인 일행</td><td>그 계정 본인과 총무만<br><span class="muted">나머지 403 <code>PAYOUT_LOCKED</code></span></td></tr>
-        <tr><td>묶이지 않은 일행</td><td>총무와 친구</td></tr>
-      </table>
+  <div class="row" style="flex:1">
+    <div class="col">
+      <div class="row" style="gap:18px;margin-bottom:16px">
+        <div class="col box">
+          <h2>(e) 누가 바꿀 수 있나</h2>
+          <table style="font-size:17px">
+            <tr><th>받을 계좌의 주인</th><th>바꿀 수 있는 사람</th></tr>
+            <tr><td>계정에 묶인 일행</td><td>본인과 총무만<br><span class="muted">나머지 403 <code>PAYOUT_LOCKED</code></span></td></tr>
+            <tr><td>묶이지 않은 일행</td><td>총무와 친구</td></tr>
+          </table>
+        </div>
+        <div class="col box">
+          <h2>확정 뒤 바뀌면 알린다</h2>
+          <ul style="font-size:17px">
+            <li>은행이나 계좌번호가 바뀌면 아직 안 보낸 사람과 주인에게 <code>payout_changed</code></li>
+            <li>처음 넣은 계좌는 알리지 않는다</li>
+            <li>계좌와 함께 <code>updated_at</code>을 저장해 화면이 "바뀜"을 보인다</li>
+            <li>계좌번호를 넣으면 은행·예금주도 필수</li>
+          </ul>
+        </div>
+      </div>
+      <div class="tradeoff" style="grid-template-columns:150px 1fr 1fr">
+        <div class="h"></div><div class="h">얻은 것</div><div class="h">내준 것</div>
+        <div class="k">본인과 총무만</div><div>로그인한 사람의 계좌는 링크만으로 못 바꾼다</div><div>로그인하지 않은 친구의 계좌는 링크로 바뀐다(알림으로 보완)</div>
+      </div>
     </div>
-    <div class="col box">
-      <h2>확정 뒤 바뀌면 알린다</h2>
-      <ul style="font-size:18px">
-        <li>친구 권한으로 바꾸면 아직 안 보낸 사람과 주인에게 알림 <code>payout_changed</code></li>
-        <li>"OO님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요"</li>
-        <li>계좌 안에 <code>updated_at</code>을 함께 저장해 화면이 "바뀜"을 보여 준다</li>
-      </ul>
+    <div class="phones" style="flex:none">
+      <div class="phone sm"><img src="../screenshots/09-me.png" alt="내 정보">내 정보: 기본 받을 계좌</div>
     </div>
-  </div>
-  <div class="tradeoff" style="margin-top:22px">
-    <div class="h"></div><div class="h">얻은 것</div><div class="h">내준 것</div>
-    <div class="k">본인과 총무만</div><div>로그인한 사람의 계좌는 링크만으로 못 바꾼다</div><div>로그인하지 않은 친구의 계좌는 여전히 링크로 바뀐다(알림으로 보완)</div>
   </div>
   <div class="num">7</div>
 </section>
@@ -376,7 +388,42 @@
   <div class="num">10</div>
 </section>
 
-<!-- 11. AI 활용 과정 -->
+<!-- 11. 평가: 직접 써 보는 검토 -->
+<section class="slide">
+  <div class="tag">4. 평가 리포트 · 직접 써 보는 검토</div>
+  <h1>프로젝트를 모르는 작업자가 배포 화면을 문서 없이 먼저 써 봤다</h1>
+  <div class="row" style="margin-bottom:22px;align-items:stretch">
+    <div class="box" style="flex:none;width:250px;text-align:center">
+      <div class="big">24<span style="font-size:28px">건</span></div>
+      <div class="muted" style="margin-top:8px;font-size:17px">찾은 문제</div>
+    </div>
+    <div class="box" style="flex:1;min-width:0">
+      <svg width="100%" height="96" viewBox="0 0 560 96" preserveAspectRatio="xMinYMid meet" font-family="Pretendard, sans-serif">
+        <rect x="0" y="10" width="23" height="34" fill="#2b2f36"/>
+        <rect x="23" y="10" width="187" height="34" fill="#2860c8"/>
+        <rect x="210" y="10" width="350" height="34" fill="#c7d3ea"/>
+        <text x="0" y="68" font-size="16" fill="#2b2f36">막힘 1</text>
+        <text x="60" y="68" font-size="16" fill="#2860c8">큼 8</text>
+        <text x="210" y="68" font-size="16" fill="#6b7280">작음 15</text>
+      </svg>
+    </div>
+    <div class="box accent-box" style="flex:none;width:250px;text-align:center">
+      <div class="big accent">22<span style="font-size:28px">건</span></div>
+      <div class="muted" style="margin-top:8px;font-size:17px">고친 문제</div>
+    </div>
+  </div>
+  <h2>대표 세 가지</h2>
+  <table style="font-size:19px">
+    <tr><th style="width:12%">정도</th><th style="width:48%">찾은 것</th><th>고친 것</th></tr>
+    <tr><td class="accent"><b>막힘</b></td><td>계좌번호만 넣으면 보내기에서 금액만 복사됐다</td><td>은행·예금주 필수(화면과 서버 둘 다), 복사 글에 계좌번호를 늘 넣음</td></tr>
+    <tr><td>큼</td><td>송금 뒤 "보냈어요"를 찾기 어려웠다</td><td>보내기 버튼 아래 늘 보이게</td></tr>
+    <tr><td>작음</td><td>시트에서 키보드 포커스가 빠져나갔다</td><td>시트 안에 가둠</td></tr>
+  </table>
+  <p class="muted" style="font-size:16px;margin-top:14px">기록: docs/review-first-look.md · 테스트를 통과한 뒤에도 처음 쓰는 사람의 눈으로 보면 막히는 곳이 남아 있었다</p>
+  <div class="num">11</div>
+</section>
+
+<!-- 12. AI 활용 과정 -->
 <section class="slide">
   <div class="tag">5. AI 활용 과정</div>
   <h1>판단은 메인 세션, 구현은 병렬 작업자, 둘을 잇는 것은 계약 문서</h1>
@@ -391,14 +438,15 @@
         <rect x="120" y="84" width="230" height="34" rx="8" fill="#fff" stroke="#2b2f36"/>
         <text x="235" y="106" text-anchor="middle" font-size="14" fill="#2b2f36">API 계약 문서(design.md 7장)</text>
         <g font-size="13" fill="#2b2f36" text-anchor="middle">
-          <rect x="0" y="146" width="108" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="54" y="167">작업자 A</text><text x="54" y="185" fill="#6b7280">데이터·API</text>
-          <rect x="120" y="146" width="108" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="174" y="167">작업자 B</text><text x="174" y="185" fill="#6b7280">영수증 인식</text>
-          <rect x="240" y="146" width="108" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="294" y="167">작업자 C</text><text x="294" y="185" fill="#6b7280">화면</text>
-          <rect x="360" y="146" width="108" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="414" y="167">작업자 D</text><text x="414" y="185" fill="#6b7280">문서</text>
+          <rect x="0" y="146" width="86" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="43" y="167">작업자</text><text x="43" y="185" fill="#6b7280">API</text>
+          <rect x="96" y="146" width="86" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="139" y="167">작업자</text><text x="139" y="185" fill="#6b7280">인식</text>
+          <rect x="192" y="146" width="86" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="235" y="167">작업자</text><text x="235" y="185" fill="#6b7280">화면</text>
+          <rect x="288" y="146" width="86" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="331" y="167">작업자</text><text x="331" y="185" fill="#6b7280">문서</text>
+          <rect x="384" y="146" width="86" height="50" rx="8" fill="#fff" stroke="#d9dde3"/><text x="427" y="167">작업자</text><text x="427" y="185" fill="#6b7280">검토</text>
         </g>
-        <g stroke="#6b7280" stroke-width="1.2"><line x1="235" y1="119" x2="54" y2="144"/><line x1="235" y1="119" x2="174" y2="144"/><line x1="235" y1="119" x2="294" y2="144"/><line x1="235" y1="119" x2="414" y2="144"/></g>
+        <g stroke="#6b7280" stroke-width="1.2"><line x1="235" y1="119" x2="43" y2="144"/><line x1="235" y1="119" x2="139" y2="144"/><line x1="235" y1="119" x2="235" y2="144"/><line x1="235" y1="119" x2="331" y2="144"/><line x1="235" y1="119" x2="427" y2="144"/></g>
       </svg>
-      <p style="font-size:16px;margin-top:6px" class="muted">작업자: Claude Opus 5.5, Orca 워크트리에서 병렬. 고른 메뉴: Supabase DB, Next.js, PWA, 서브에이전트·스킬</p>
+      <p style="font-size:16px;margin-top:6px" class="muted">작업자 다섯(API, 인식, 화면, 문서, 검토): Claude Opus 5.5, Orca 워크트리에서 병렬. 시연 영상은 실제 배포 화면을 Playwright로 자동 조작해 찍었다. 고른 메뉴: Supabase DB, Next.js, PWA, 서브에이전트·스킬</p>
       <div class="box" style="font-size:17px;margin-top:6px">
         <b>사람이 결정한 것</b> · Streamlit을 버리고 배포 가능한 서비스로 · 결제 API가 아니라 송금으로 · 로그인·내 여행·알림 넣기 · 테스트에 직접 준 영수증 사진 쓰기
       </div>
@@ -407,17 +455,18 @@
       <h2>AI의 실수를 잡은 사례</h2>
       <table style="font-size:16.5px">
         <tr><th>틀린 점</th><th>잡은 방법</th></tr>
+        <tr><td><b>로그인 기능 전체가 실제 브라우저에서 CORS로 막혀 있었다.</b> 백엔드 테스트 326개와 curl 확인은 모두 통과했다</td><td>실제 화면을 자동 조작해 영상을 찍던 작업자가 발견. 가짜로 바꿔 끼운 테스트와 curl은 브라우저를 대신하지 못한다</td></tr>
         <tr><td>가짜 PostgREST 테스트는 통과했지만 실제 Supabase에서 여행 만들기가 500(한 번에 넣는 행의 키가 달랐다)</td><td>배포 서버에서 실제 흐름을 돌려 발견, 실제 Supabase에 붙여 재현</td></tr>
         <tr><td>15초 지연을 "무료 서버의 사진 처리"로 추측</td><td>7장을 차례로 재 보니 첫 호출만 느렸다 → 라이브러리 불러오기</td></tr>
-        <tr><td>받을 계좌를 총무 것 하나만 둔 설계</td><td>송금은 받는 사람이 송금마다 다르다는 점을 다시 봄 → 사람마다</td></tr>
         <tr><td>링크를 아는 사람이 남의 계좌를 바꿀 수 있었다</td><td>작업자가 보고서의 우려로 적음 → 본인과 총무만, 변경 알림</td></tr>
       </table>
+      <p style="font-size:15px;margin-top:8px" class="muted">판단을 맡은 AI가 시각을 확인하지 않고 어림해 4시간 앞서 있다고 착각했고, 사용자가 바로잡았다</p>
     </div>
   </div>
-  <div class="num">11</div>
+  <div class="num">12</div>
 </section>
 
-<!-- 12. 회고 -->
+<!-- 13. 회고 -->
 <section class="slide">
   <div class="tag">6. 회고</div>
   <h1>한계와 다음 단계</h1>
@@ -425,7 +474,7 @@
     <div class="col box">
       <h2>한계</h2>
       <ul style="font-size:19px">
-        <li>토스 송금 앱 주소 형식은 공식 문서로 확인하지 못했고, 실제 폰에서도 확인하지 못했다(계좌 복사를 함께 둔다)</li>
+        <li>실제 폰에서 송금 앱 열기, 카메라, 공유 창을 확인하지 못했다. 토스 송금 앱 주소 형식도 공식 문서로 확인하지 못했다(계좌 복사를 함께 둔다)</li>
         <li>친구의 본인 확인은 로그인한 경우만. 링크만 쓰는 친구가 고른 이름은 서버가 확인하지 않는다</li>
         <li>요청 제한과 세션 캐시가 서버 메모리에 있어 재시작하면 초기화된다</li>
         <li>평가셋이 작다(생성 13장, 사진 5장, 장마다 1회)</li>
@@ -440,13 +489,13 @@
         <li>받는 사람의 "받았어요"로 송금 완료를 양쪽에서 확인</li>
       </ul>
       <div style="margin-top:30px" class="kv">
-        <span class="muted">테스트</span><span>백엔드 pytest 326개 통과</span>
+        <span class="muted">테스트</span><span>백엔드 354개 · 화면 69개 통과</span>
         <span class="muted">배포</span><span>https://travill.vercel.app</span>
         <span class="muted">GitHub</span><span>github.com/KJM0424/travill</span>
       </div>
     </div>
   </div>
-  <div class="num">12</div>
+  <div class="num">13</div>
 </section>
 
 </body>
