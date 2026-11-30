@@ -12,7 +12,8 @@ from app.repo.memory import MemoryRepo
 class FakePostgrest:
     """요청을 MemoryRepo 조작으로 바꾼다. requests에 (메서드, 경로)를 쌓는다."""
 
-    def __init__(self, delay_s: float = 0.0, accounts: bool = True) -> None:
+    def __init__(self, delay_s: float = 0.0, accounts: bool = True, member_payout: bool = True) -> None:
+        self.member_payout = member_payout  # False면 004_member_payout.sql을 실행하지 않은 DB처럼 군다.
         self.db = MemoryRepo()
         self.accounts = accounts  # False면 003_accounts.sql을 실행하지 않은 DB처럼 군다.
         self.requests: list[tuple[str, str]] = []
@@ -29,10 +30,12 @@ class FakePostgrest:
         path = request.url.path.removeprefix("/rest/v1")
         self.requests.append((request.method, path))
         params = {k: v.removeprefix("eq.") for k, v in request.url.params.items()}
+        body = json.loads(request.content) if request.content else None
+        if not self.member_payout and _uses_member_payout(request.method, path, params, body):
+            return httpx.Response(400, json={"code": "42703"})
         if not self.accounts and ("owner_user_id" in params.get("select", "") or path in ("/profiles", "/notifications")):
             code = "42703" if path == "/trips" else "PGRST205"
             return httpx.Response(400 if path == "/trips" else 404, json={"code": code})
-        body = json.loads(request.content) if request.content else None
         handler = getattr(self, f"_{request.method.lower()}_{path.strip('/').replace('/', '_')}", None)
         if handler is None:
             return httpx.Response(404, json={"code": "PGRST202"})
@@ -63,7 +66,30 @@ class FakePostgrest:
         return httpx.Response(200, json=[row])
 
     def _get_profiles(self, params, _):
+        if params.get("select") == "payout":
+            return httpx.Response(200, json=[{"payout": self.db.profile_payout(params["user_id"])}])
         return httpx.Response(200, json=[])
+
+    def _get_members(self, params, _):
+        if "user_id" in params:
+            ids = [s.trip.id for s in self._states() if any(m.user_id == params["user_id"] for m in s.members)]
+            return httpx.Response(200, json=[{"trip_id": i} for i in ids])
+        return httpx.Response(200, json=[])
+
+    def _patch_members(self, params, body):
+        for state in self._states():
+            for m in state.members:
+                if m.id == params.get("id") and "payout" in body:
+                    leader = m.id == state.trip.leader_member_id
+                    trip_payout = state.trip.payout
+                    self.db.set_member_payout(state.trip.id, m.id, body["payout"], leader)
+                    if leader:  # trips.payout은 따로 PATCH된다.
+                        self.db._trips[state.trip.id].payout = trip_payout
+                if "user_id" in body and (m.id == params.get("id") or m.user_id == params.get("user_id")):
+                    self.db._members[state.trip.id][m.position].user_id = body["user_id"]
+
+    def _patch_profiles(self, params, body):
+        self.db.set_profile_payout(params["user_id"], body["payout"])
 
     # --- 쓰기
     def _post_trips(self, _, body):
@@ -114,7 +140,9 @@ class FakePostgrest:
         self.db.set_sent(params["trip_id"], params["id"], sent)
 
     def _patch_trips(self, params, body):
-        self.db.set_share_token_hash(params["id"], body["share_token_hash"])
+        trip = self.db._trips[params["id"]]
+        for key, value in body.items():
+            setattr(trip, key, value)
 
     def _post_recognition_logs(self, _, body):
         return httpx.Response(201)
@@ -132,3 +160,11 @@ def _expense(r: dict, participants: list[str]) -> ExpenseRow:
         payer_member_id=r["payer_member_id"], excluded=r["excluded"], image_hash=r["image_hash"],
         warnings=r["warnings"], participant_ids=list(participants),
     )
+
+
+def _uses_member_payout(method: str, path: str, params: dict, body) -> bool:
+    select = params.get("select", "")
+    if method == "GET":
+        return "user_id,payout" in select or (path in ("/members", "/profiles") and "payout" in select)
+    rows = body if isinstance(body, list) else [body]
+    return path in ("/members", "/profiles") and any(isinstance(r, dict) and "payout" in r for r in rows)

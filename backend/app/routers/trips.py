@@ -61,5 +61,12 @@ def rotate_share_token(access: AccessDep) -> ShareTokenResponse:
 def update_payout(body: PayoutIn, access: AccessDep) -> TripView:
     """받을 계좌와 토스 아이디를 바꾼다. 확정된 여행에서도 된다."""
     require_admin(access.role)
-    service.update_payout(access.repo, access.state, body)
+    service.update_payout(access.repo, access.state, body, access.user.id if access.user else None)
+    return service.build_view(access.state, access.role, access.my_member_id)
+
+
+@router.put("/trips/{trip_id}/members/{member_id}/payout", response_model=TripView)
+def set_member_payout(member_id: str, body: PayoutIn, access: AccessDep) -> TripView:
+    """일행의 받을 계좌를 바꾼다. 총무와 친구 모두 된다. 확정된 여행에서도 된다."""
+    service.set_member_payout(access.repo, access.state, member_id, body, access.user.id if access.user else None)
     return service.build_view(access.state, access.role, access.my_member_id)

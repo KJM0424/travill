@@ -91,6 +91,17 @@ class MemberOut(BaseModel):
     id: str
     name: str
     linked: bool = False
+    payout: "PayoutOut | None" = None
+
+
+class PayOut(BaseModel):
+    """받는 사람에게 바로 보내는 데 필요한 것. account_number는 숫자만."""
+
+    bank: str | None
+    account_number: str | None
+    account_holder: str | None
+    toss_me: str | None
+    copy_text: str
 
 
 class ExpenseOut(BaseModel):
@@ -123,6 +134,7 @@ class TransferOut(BaseModel):
     sent_at: datetime | None
     message: str
     pay_links: dict[str, str | None] = {"toss": None, "toss_me": None}
+    pay: PayOut | None = None
 
 
 class TripView(BaseModel):
@@ -164,6 +176,7 @@ class UserOut(BaseModel):
     id: str
     email: str
     display_name: str
+    payout: PayoutOut | None = None
 
 
 class SessionOut(BaseModel):
@@ -216,3 +229,6 @@ class NotificationOut(BaseModel):
     message: str
     created_at: datetime
     read: bool
+
+
+MemberOut.model_rebuild()

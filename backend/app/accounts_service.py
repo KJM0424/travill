@@ -12,7 +12,17 @@ from app.auth import Role, account_role, linked_member_id, token_role
 from app.errors import AppError
 from app.identity import User
 from app.repo.base import AccountRepo, Notification, Profile, TripState
-from app.schemas import ClaimRequest, ContactOut, InviteRequest, MeOut, MyTrip, NotificationOut, UserOut
+from app.schemas import (
+    ClaimRequest,
+    ContactOut,
+    InviteRequest,
+    MeOut,
+    MyTrip,
+    NotificationOut,
+    PayoutIn,
+    PayoutOut,
+    UserOut,
+)
 from core.payment_message import format_won
 
 logger = logging.getLogger("travill")
@@ -48,9 +58,11 @@ def clean_display_name(name: str) -> str:
     return name
 
 
-def user_out(user: User) -> UserOut:
+def user_out(user: User, payout: dict | None = None) -> UserOut:
     """응답용 계정."""
-    return UserOut(id=user.id, email=user.email, display_name=user.display_name)
+    return UserOut(
+        id=user.id, email=user.email, display_name=user.display_name, payout=PayoutOut(**payout) if payout else None
+    )
 
 
 def mask_email(email: str) -> str:
@@ -66,7 +78,7 @@ def me(repo: AccountRepo, user: User) -> MeOut:
     """내 계정, 안 읽은 알림 수, 내 여행."""
     states = repo.user_trips(user.id, MAX_TRIPS)
     unread = sum(1 for n in repo.notifications(user.id, MAX_NOTIFICATIONS) if n.read_at is None)
-    return MeOut(user=user_out(user), unread=unread, trips=[_my_trip(s, user.id) for s in states])
+    return MeOut(user=user_out(user, repo.profile_payout(user.id)), unread=unread, trips=[_my_trip(s, user.id) for s in states])
 
 
 def _my_trip(state: TripState, user_id: str) -> MyTrip:
@@ -129,6 +141,26 @@ def _link(repo: AccountRepo, state: TripState, member_id: str, user_id: str) -> 
     for member in state.members:
         if member.id == member_id:
             member.user_id = user_id
+            if not service.member_payout(state, member):
+                _copy_default_payout(repo, state, member, user_id)
+
+
+def _copy_default_payout(repo: AccountRepo, state: TripState, member, user_id: str) -> None:
+    """그 일행의 계좌가 비어 있고 계정에 기본 계좌가 있으면 복사한다."""
+    default = repo.profile_payout(user_id)
+    if not default:
+        return
+    is_leader = member.id == state.trip.leader_member_id
+    repo.set_member_payout(state.trip.id, member.id, default, is_leader)
+    member.payout = default
+    if is_leader:
+        state.trip.payout = default
+
+
+def set_default_payout(repo: AccountRepo, user: User, req: PayoutIn) -> MeOut:
+    """계정의 기본 받을 계좌를 바꾼다. 빈 본문이면 지운다."""
+    repo.set_profile_payout(user.id, service.clean_payout(req.model_dump()))
+    return me(repo, user)
 
 
 def claim(repo: AccountRepo, state: TripState, token: str | None, user: User, req: ClaimRequest) -> Role:
