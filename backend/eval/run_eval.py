@@ -1,17 +1,19 @@
 """테스트셋으로 인식 정확도를 잰다.
 
-사용법: python -m eval.run_eval --prompt v1 [--recognizer gemini|ollama|mock]
+사용법: python -m eval.run_eval --prompt v1 [--recognizer claude|gemini|mock]
        [--source synthetic|real] [--interval 초] [--limit N]
+
+claude는 ANTHROPIC_API_KEY, RECOGNIZER_MODEL, RECOGNIZER_TIMEOUT_S를 환경 변수에서 읽는다.
 """
 
 import argparse
 import json
+import os
 import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from core.config import get_setting
 from core.recognize_service import MAX_FILES, recognize_batch
 from core.recognizer import MockRecognizer, RecognitionError, Recognizer
 from eval.metrics import FIELDS, score_case, summarize
@@ -69,14 +71,29 @@ def _score_row(entry: dict, outcome) -> dict:
 
 
 def save_results(
-    rows: list[dict], prompt_version: str, results_dir: Path, stamp: str
+    rows: list[dict], prompt_version: str, results_dir: Path, stamp: str, title: str = ""
 ) -> tuple[Path, Path]:
+    """행 전체는 JSON(커밋하지 않음), 요약과 틀린 건은 Markdown으로 남긴다."""
     results_dir.mkdir(parents=True, exist_ok=True)
     raw_path = results_dir / f"{prompt_version}_{stamp}.json"
-    csv_path = results_dir / f"{prompt_version}_{stamp}_summary.csv"
+    md_path = results_dir / f"{prompt_version}_{stamp}_summary.md"
     raw_path.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
-    summarize(rows).to_csv(csv_path, float_format="%.3f")
-    return raw_path, csv_path
+    md_path.write_text(summary_markdown(rows, title or f"{prompt_version} {stamp}"), encoding="utf-8")
+    return raw_path, md_path
+
+
+def summary_markdown(rows: list[dict], title: str) -> str:
+    """요약 표와 틀린 건 목록을 Markdown으로 만든다."""
+    table = summarize(rows)
+    columns = list(table.columns)
+    lines = [f"# {title}", "", "| source | " + " | ".join(columns) + " |"]
+    lines.append("|---" * (len(columns) + 1) + "|")
+    for source, stats in table.iterrows():
+        cells = [f"{int(v)}" if c == "count" else f"{v:.3f}" for c, v in stats.items()]
+        lines.append(f"| {source} | " + " | ".join(cells) + " |")
+    lines += ["", "## 틀린 건 (파일 | 필드 | 기대값 | 실제값)", ""]
+    lines += [f"- {line}" for line in mismatch_lines(rows)] or ["없음"]
+    return "\n".join(lines) + "\n"
 
 
 def mismatch_lines(rows: list[dict]) -> list[str]:
@@ -93,27 +110,30 @@ def mismatch_lines(rows: list[dict]) -> list[str]:
     return lines
 
 
-def _make_recognizer(kind: str) -> Recognizer:
+def make_recognizer(kind: str) -> Recognizer:
+    """인식기 이름으로 인식기를 만든다. 키가 없으면 RecognitionError."""
     if kind == "mock":
         return MockRecognizer()
-    if kind == "ollama":
-        from core.recognizer.ollama import DEFAULT_HOST, DEFAULT_MODEL, OllamaRecognizer
+    if kind == "gemini":
+        from core.recognizer.gemini import DEFAULT_MODEL, GeminiRecognizer
 
-        return OllamaRecognizer(
-            model=get_setting("OLLAMA_MODEL", DEFAULT_MODEL),
-            host=get_setting("OLLAMA_HOST", DEFAULT_HOST),
+        return GeminiRecognizer(
+            os.environ.get("GEMINI_API_KEY", ""),
+            model=os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
         )
-    from core.recognizer.gemini import DEFAULT_MODEL, GeminiRecognizer
+    from core.recognizer.claude import DEFAULT_MODEL, DEFAULT_TIMEOUT_S, ClaudeRecognizer
 
-    return GeminiRecognizer(
-        get_setting("GEMINI_API_KEY") or "", model=get_setting("GEMINI_MODEL", DEFAULT_MODEL)
+    return ClaudeRecognizer(
+        os.environ.get("ANTHROPIC_API_KEY", ""),
+        model=os.environ.get("RECOGNIZER_MODEL", DEFAULT_MODEL),
+        timeout_s=float(os.environ.get("RECOGNIZER_TIMEOUT_S", DEFAULT_TIMEOUT_S)),
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="영수증 인식 정확도 평가")
     parser.add_argument("--prompt", required=True, help="프롬프트 버전 (예: v1)")
-    parser.add_argument("--recognizer", choices=["gemini", "ollama", "mock"], default="gemini")
+    parser.add_argument("--recognizer", choices=["claude", "gemini", "mock"], default="claude")
     parser.add_argument("--limit", type=int, help="앞에서부터 N건만 평가")
     parser.add_argument("--source", choices=["real", "synthetic"], help="이 출처만 평가")
     parser.add_argument(
@@ -122,7 +142,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        recognizer = _make_recognizer(args.recognizer)
+        recognizer = make_recognizer(args.recognizer)
     except RecognitionError as e:
         raise SystemExit(str(e)) from None
     entries = json.loads(GROUND_TRUTH_PATH.read_text(encoding="utf-8"))
@@ -130,12 +150,14 @@ def main() -> None:
     rows = evaluate(entries, recognizer, args.prompt, IMAGES_DIR, interval=args.interval)
     # 같은 프롬프트로 인식기만 바꿔 비교하므로 결과 파일 이름에 인식기를 남긴다.
     stamp = f"{datetime.now().strftime('%Y%m%d-%H%M')}_{args.recognizer}"
-    raw_path, csv_path = save_results(rows, args.prompt, RESULTS_DIR, stamp)
+    model = os.environ.get("RECOGNIZER_MODEL", "") if args.recognizer == "claude" else ""
+    title = f"{args.prompt} · {args.recognizer} {model} · {args.source or 'all'} · {stamp}"
+    raw_path, md_path = save_results(rows, args.prompt, RESULTS_DIR, stamp, title=title)
 
     print(summarize(rows).round(3).to_string())
     print("\n틀린 건 (파일 | 필드 | 기대값 | 실제값)")
     print("\n".join(mismatch_lines(rows)) or "없음")
-    print(f"\n저장: {raw_path}\n저장: {csv_path}")
+    print(f"\n저장: {raw_path}\n저장: {md_path}")
 
 
 if __name__ == "__main__":
