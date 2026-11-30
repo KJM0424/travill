@@ -1,0 +1,10 @@
+anthropic
+google-genai
+httpx
+pandas
+pillow
+pillow-heif
+pydantic
+pydantic-settings
+pytest
+python-dotenv
