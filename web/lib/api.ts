@@ -21,6 +21,8 @@ export interface CreateTripRequest {
   leader: string;
   /** 만든 사람의 일행 이름(로그인했을 때). 그 일행을 만든 사람 계정에 묶는다. */
   me?: string;
+  /** {"일행 이름": "user_id"}. 친구나 함께 갔던 사람을 만들 때 바로 그 계정에 묶는다. */
+  member_users?: Record<string, string>;
   payout?: Payout | null;
 }
 
@@ -146,9 +148,17 @@ export interface Contact {
   email_hint: string;
 }
 
+export interface Friend {
+  user_id: string;
+  display_name: string;
+  email_hint: string;
+  has_payout: boolean;
+}
+
 export interface AppNotification {
   id: string;
-  kind: "invited" | "finalized" | "reopened" | "sent" | "reminder";
+  // 모르는 종류가 와도 message만 보여 주므로 문자열로 받는다.
+  kind: "invited" | "finalized" | "reopened" | "sent" | "reminder" | "friend_added" | "payout_changed" | (string & {});
   trip_id: string | null;
   trip_name: string | null;
   message: string;
@@ -224,6 +234,9 @@ export interface Api {
   claim(tripId: string, token: string, memberId?: string): Promise<TripView>;
   invite(tripId: string, token: string, target: InviteTarget): Promise<TripView>;
   contacts(): Promise<Contact[]>;
+  friends(): Promise<Friend[]>;
+  addFriend(email: string): Promise<Friend[]>;
+  removeFriend(userId: string): Promise<Friend[]>;
   notifications(): Promise<AppNotification[]>;
   readNotifications(): Promise<void>;
   remind(tripId: string, token: string, transferId: string): Promise<void>;
@@ -398,6 +411,9 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
       request("POST", `${trip(id)}/claim`, { token, json: memberId ? { member_id: memberId } : {} }),
     invite: (id, token, target) => request("POST", `${trip(id)}/invites`, { token, json: target }),
     contacts: () => request("GET", "/api/me/contacts"),
+    friends: () => request("GET", "/api/me/friends"),
+    addFriend: (email) => request("POST", "/api/me/friends", { json: { email } }),
+    removeFriend: (userId) => request("DELETE", `/api/me/friends/${encodeURIComponent(userId)}`),
     notifications: () => request("GET", "/api/me/notifications"),
     readNotifications: async () => {
       await request("POST", "/api/me/notifications/read", { json: {} });

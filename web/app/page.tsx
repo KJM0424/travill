@@ -85,16 +85,6 @@ export default function Home() {
         </section>
       )}
 
-      {session && (
-        <section className="mt-12 border-t border-line pt-4 text-[15px] text-ink-2">
-          <p>
-            {session.user.display_name}님으로 로그인했어요 <span className="text-ink-3">({session.user.email})</span>
-          </p>
-          <button type="button" onClick={async () => (await getApi()).logout()} className="-ml-1 min-h-11 px-1 font-semibold text-accent">
-            로그아웃
-          </button>
-        </section>
-      )}
 
       {isFakeApi && <p className="mt-8 text-[13px] text-ink-3">지금은 서버 없이 이 브라우저 안에서만 동작하는 체험 모드예요.</p>}
 
