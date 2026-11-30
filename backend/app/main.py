@@ -3,17 +3,20 @@
 import logging
 import traceback
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import Settings, get_settings
 from app.errors import AppError
 from app.repo.base import TripRepo
 from app.routers import expenses, receipts, transfers, trips
+from app.warmup import warm_up
 
 logger = logging.getLogger("travill")
 
@@ -51,9 +54,16 @@ def create_app(settings: Settings | None = None, repo: TripRepo | None = None) -
     if missing:
         raise RuntimeError(f"환경 변수가 비어 있어요: {', '.join(missing)}")
 
-    app = FastAPI(title="Travill API", docs_url=None, redoc_url=None, openapi_url=None)
+    repo = repo or build_repo(settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        await run_in_threadpool(warm_up, settings, repo)
+        yield
+
+    app = FastAPI(title="Travill API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
-    app.state.repo = repo or build_repo(settings)
+    app.state.repo = repo
 
     # 나중에 더한 미들웨어가 바깥에 선다. CORS를 먼저 더해 request_id가 CORS 응답에도 붙게 한다.
     app.add_middleware(
@@ -105,6 +115,8 @@ def __getattr__(name: str) -> FastAPI:
     # uvicorn app.main:app이 처음 읽을 때 만든다. 테스트는 create_app을 직접 부른다.
     if name != "app":
         raise AttributeError(name)
+    # 서버로 뜰 때만 앱 로그(인식 결과, 준비 시간)를 표준 출력으로 보낸다. 입력 내용은 로그에 쓰지 않는다.
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
         instance = create_app()
     except RuntimeError as exc:
