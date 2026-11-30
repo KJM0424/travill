@@ -8,6 +8,7 @@ import type { TripCtx } from "./TripScreen";
 import { Button, CopyButton, Empty, Loading, Notice, Tag } from "./ui";
 import LoginHint from "./LoginHint";
 import { useSession } from "@/lib/account";
+import { useIsTouch } from "@/lib/device";
 
 export default function MemberView({ ctx }: { ctx: TripCtx }) {
   const { view, tripId, token, run, toast } = ctx;
@@ -67,6 +68,8 @@ export default function MemberView({ ctx }: { ctx: TripCtx }) {
 function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?: () => void }) {
   const { view, tripId, token, run, toast } = ctx;
   const [busy, setBusy] = useState<string | null>(null);
+  // 토스 송금 주소는 폰에서만 열린다(docs/design-accounts.md 4장).
+  const touch = useIsTouch();
   const name = new Map(view.members.map((m) => [m.id, m.name]));
   const balance = view.balances.find((b) => b.member_id === me);
   const finalized = view.trip.status === "finalized";
@@ -174,6 +177,17 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                       "받는 분께 계좌를 물어봐 주세요."
                     )}
                   </p>
+                  {touch && t.pay_links?.toss && !t.sent_at && (
+                    <>
+                      <a
+                        href={t.pay_links.toss}
+                        className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white active:bg-accent-press"
+                      >
+                        토스로 보내기
+                      </a>
+                      <p className="mt-1 text-[13px] text-ink-3">토스가 열리지 않으면 계좌를 복사해 주세요.</p>
+                    </>
+                  )}
                   <div className="mt-3 flex gap-2">
                     {account && <CopyButton className="flex-1" text={account} label="계좌 복사" done="계좌번호를 복사했어요" toast={toast} />}
                     <CopyButton className="flex-1" text={t.message} label="메시지 복사" done="송금 메시지를 복사했어요" toast={toast} />
@@ -192,7 +206,12 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                         </button>
                       </div>
                     ) : (
-                      <Button className="mt-2 w-full" busy={busy === t.id} onClick={() => markSent(t.id!, true)}>
+                      <Button
+                        variant={touch && t.pay_links?.toss ? "secondary" : "primary"}
+                        className="mt-2 w-full"
+                        busy={busy === t.id}
+                        onClick={() => markSent(t.id!, true)}
+                      >
                         보냈어요
                       </Button>
                     ))}
