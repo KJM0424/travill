@@ -29,6 +29,8 @@ export interface CreateTripResponse {
 export interface Member {
   id: string;
   name: string;
+  /** 계정에 묶였는지(계정 기능, docs/design-accounts.md 3장). */
+  linked?: boolean;
 }
 
 export interface Expense {
@@ -60,6 +62,7 @@ export interface Transfer {
   amount: number;
   sent_at: string | null;
   message: string;
+  pay_links?: { toss: string | null };
 }
 
 export interface TripView {
@@ -73,6 +76,7 @@ export interface TripView {
     status: TripStatus;
     is_demo: boolean;
     payout: Payout | null;
+    owned?: boolean;
   };
   members: Member[];
   expenses: Expense[];
@@ -80,7 +84,59 @@ export interface TripView {
   balances: Balance[];
   transfers: Transfer[];
   readiness_errors: string[];
+  /** Bearer로 왔고 내 계정에 묶인 일행이 있으면 그 id. */
+  my_member_id?: string | null;
 }
+
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+export interface Session {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  user: User;
+}
+
+export interface MyTrip {
+  trip_id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  status: TripStatus;
+  role: Role;
+  member_id: string | null;
+  member_name: string | null;
+  diff: number;
+  pending_transfers: number;
+}
+
+export interface Me {
+  user: User;
+  unread: number;
+  trips: MyTrip[];
+}
+
+export interface Contact {
+  user_id: string;
+  display_name: string;
+  email_hint: string;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: "invited" | "finalized" | "reopened" | "sent" | "reminder";
+  trip_id: string | null;
+  trip_name: string | null;
+  message: string;
+  created_at: string;
+  read: boolean;
+}
+
+export type InviteTarget = { member_id: string; email: string } | { member_id: string; user_id: string };
 
 export interface ExpenseInput {
   merchant_name: string;
@@ -105,6 +161,8 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+
+import { getSession, setSession } from "./session";
 
 export const NETWORK_ERROR_MESSAGE = "서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
 const UNKNOWN_ERROR_MESSAGE = "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.";
@@ -131,6 +189,19 @@ export interface Api {
   rotateShareToken(tripId: string, token: string): Promise<{ share_token: string }>;
   /** 잠든 서버를 미리 깨운다(GET /health). 결과는 쓰지 않는다. */
   wake(): Promise<void>;
+
+  // 계정(docs/design-accounts.md). 세션은 lib/session.ts에 저장하고 요청마다 Bearer로 싣는다.
+  signup(body: { email: string; password: string; display_name: string }): Promise<Session>;
+  login(body: { email: string; password: string }): Promise<Session>;
+  logout(): void;
+  me(): Promise<Me>;
+  /** 링크로 들어온 여행을 내 계정에 묶는다. 친구 토큰이면 memberId가 필요하다. */
+  claim(tripId: string, token: string, memberId?: string): Promise<TripView>;
+  invite(tripId: string, token: string, target: InviteTarget): Promise<TripView>;
+  contacts(): Promise<Contact[]>;
+  notifications(): Promise<AppNotification[]>;
+  readNotifications(): Promise<void>;
+  remind(tripId: string, token: string, transferId: string): Promise<void>;
 }
 
 // 무료 서버는 한동안 쓰지 않으면 잠들어 첫 요청이 1분 가까이 걸린다.
@@ -171,10 +242,13 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
   async function request<T>(
     method: string,
     path: string,
-    opts: { token?: string; json?: unknown; form?: FormData; timeoutMs?: number; wakes?: boolean } = {},
+    opts: { token?: string; json?: unknown; form?: FormData; timeoutMs?: number; wakes?: boolean; anonymous?: boolean } = {},
+    retried = false,
   ): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts.token) headers["x-trip-token"] = opts.token;
+    const session = opts.anonymous ? null : getSession();
+    if (session) headers["authorization"] = `Bearer ${session.access_token}`;
     let body: BodyInit | undefined;
     if (opts.json !== undefined) {
       headers["content-type"] = "application/json";
@@ -215,6 +289,12 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
     }
     if (!res.ok) {
       const err = (data ?? {}) as { error_code?: unknown; message?: unknown };
+      if (res.status === 401 && err.error_code === "SESSION_EXPIRED" && session && !retried) {
+        // 한 번 갱신을 시도하고, 실패하면 로그아웃 상태로 돌린 뒤 토큰만으로 다시 보낸다.
+        // 401은 서버가 요청을 실행하지 않았다는 뜻이라 다시 보내도 두 번 실행되지 않는다.
+        if (!(await refreshSession())) setSession(null);
+        return request<T>(method, path, opts, true);
+      }
       throw new ApiError(
         res.status,
         typeof err.error_code === "string" ? err.error_code : "UNKNOWN_ERROR",
@@ -222,6 +302,26 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
       );
     }
     return data as T;
+  }
+
+  let refreshing: Promise<boolean> | null = null;
+  /** refresh token으로 새 세션을 받는다. 동시에 여러 요청이 401을 받아도 한 번만 보낸다. */
+  function refreshSession(): Promise<boolean> {
+    const current = getSession();
+    if (!current) return Promise.resolve(false);
+    refreshing ??= request<Session>("POST", "/api/auth/refresh", {
+      json: { refresh_token: current.refresh_token },
+      anonymous: true,
+    })
+      .then((next) => {
+        setSession(next);
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
   }
 
   const trip = (id: string) => `/api/trips/${encodeURIComponent(id)}`;
@@ -254,6 +354,29 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
         json: { sent },
       }),
     rotateShareToken: (id, token) => request("POST", `${trip(id)}/share-token`, { token }),
+    signup: async (body) => {
+      const session = await request<Session>("POST", "/api/auth/signup", { json: body, anonymous: true, wakes: true });
+      setSession(session);
+      return session;
+    },
+    login: async (body) => {
+      const session = await request<Session>("POST", "/api/auth/login", { json: body, anonymous: true, wakes: true });
+      setSession(session);
+      return session;
+    },
+    logout: () => setSession(null),
+    me: () => request("GET", "/api/me", { wakes: true }),
+    claim: (id, token, memberId) =>
+      request("POST", `${trip(id)}/claim`, { token, json: memberId ? { member_id: memberId } : {} }),
+    invite: (id, token, target) => request("POST", `${trip(id)}/invites`, { token, json: target }),
+    contacts: () => request("GET", "/api/me/contacts"),
+    notifications: () => request("GET", "/api/me/notifications"),
+    readNotifications: async () => {
+      await request("POST", "/api/me/notifications/read", { json: {} });
+    },
+    remind: async (id, token, transferId) => {
+      await request("POST", `${trip(id)}/transfers/${encodeURIComponent(transferId)}/remind`, { token, json: {} });
+    },
     wake: async () => {
       try {
         await request("GET", "/health", { wakes: true });

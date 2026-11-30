@@ -7,6 +7,9 @@ import { ApiError, getApi, isFakeApi } from "@/lib/api";
 import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
 import { BottomBar, Button, ErrorBox } from "@/components/ui";
+import AccountBadge from "@/components/AccountBadge";
+import MyHome from "@/components/MyHome";
+import { rememberReturn, useMe } from "@/lib/account";
 
 const STEPS = [
   ["영수증 올리기", "총무가 사진을 올리면 AI가 가게, 시각, 금액을 읽어요."],
@@ -18,6 +21,7 @@ export default function Home() {
   const router = useRouter();
   const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
   const trips = useMemo(() => savedTrips(raw), [raw]);
+  const { session, me } = useMe();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,9 +45,14 @@ export default function Home() {
   }
 
   return (
-    <main className="px-5 pt-14">
-      <p className="text-[15px] font-bold text-accent">Travill</p>
-      <h1 className="mt-3 text-[24px] font-bold leading-[1.4]">
+    <main className="px-5 pt-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[15px] font-bold text-accent">Travill</p>
+        <AccountBadge />
+      </div>
+      {session && <MyHome me={me} />}
+
+      <h1 className={`${session ? "mt-12 text-[19px]" : "mt-8 text-[24px]"} font-bold leading-[1.4]`}>
         여행에서 쓴 돈, 영수증만 올리면 누가 얼마 보낼지 정리해 드려요
       </h1>
 
@@ -73,6 +82,28 @@ export default function Home() {
             ))}
           </ul>
         </section>
+      )}
+
+      {session ? (
+        <section className="mt-10 border-t border-line pt-4 text-[15px] text-ink-2">
+          <p>
+            {session.user.display_name}님으로 로그인했어요 <span className="text-ink-3">({session.user.email})</span>
+          </p>
+          <button
+            type="button"
+            onClick={async () => (await getApi()).logout()}
+            className="-ml-1 min-h-11 px-1 font-semibold text-accent"
+          >
+            로그아웃
+          </button>
+        </section>
+      ) : (
+        <p className="mt-10 text-[15px] text-ink-2">
+          로그인하면 여행이 계정에 남아요.{" "}
+          <Link href="/signup" onClick={rememberReturn} className="font-semibold text-accent">
+            가입하기
+          </Link>
+        </p>
       )}
 
       {isFakeApi && (

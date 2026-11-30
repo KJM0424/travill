@@ -9,8 +9,13 @@ import {
   type Expense,
   type ExpenseInput,
   type ExpensePatch,
+  type AppNotification,
+  type Contact,
+  type Me,
   type Member,
+  type MyTrip,
   type Payout,
+  type Session,
   type Role,
   type TripStatus,
   type TripView,
@@ -23,6 +28,7 @@ import {
   readinessErrors,
   sortExpenses,
 } from "./settle";
+import { getSession, setSession } from "./session";
 
 interface StoredTransfer {
   id: string;
@@ -43,13 +49,34 @@ interface StoredTrip {
   payout: Payout | null;
   admin_token_hash: string;
   share_token_hash: string;
-  members: Member[];
+  members: StoredMember[];
   expenses: Expense[];
   transfers: StoredTransfer[];
+  owner_user_id?: string | null;
+  created_at?: string;
+}
+
+type StoredMember = Member & { user_id?: string | null };
+
+interface StoredUser {
+  id: string;
+  email: string;
+  display_name: string;
+  password_hash: string;
+}
+
+interface StoredNotification extends Omit<AppNotification, "read"> {
+  user_id: string;
+  read_at: string | null;
 }
 
 interface Db {
   trips: Record<string, StoredTrip>;
+  users?: Record<string, StoredUser>;
+  /** 토큰 해시 → user_id */
+  access?: Record<string, string>;
+  refresh?: Record<string, string>;
+  notifications?: StoredNotification[];
 }
 
 export interface Store {
@@ -152,7 +179,13 @@ function inTrip(trip: StoredTrip, paidAt: string | null): boolean {
   return trip.start_date <= day && day <= trip.end_date;
 }
 
-function view(trip: StoredTrip, role: Role): TripView {
+function tossLink(amount: number, payout: Payout | null): string | null {
+  if (!payout?.bank || !payout.account_number) return null;
+  const account = payout.account_number.replace(/\D/g, "");
+  return `supertoss://send?amount=${amount}&bank=${encodeURIComponent(payout.bank)}&accountNo=${encodeURIComponent(account)}&origin=qr`;
+}
+
+function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView {
   const name = new Map(trip.members.map((m) => [m.id, m.name]));
   const expenses = sortExpenses(trip.expenses);
   const balances = computeBalances(trip.members, trip.expenses);
@@ -171,8 +204,9 @@ function view(trip: StoredTrip, role: Role): TripView {
       status: trip.status,
       is_demo: trip.is_demo,
       payout: trip.payout,
+      owned: Boolean(trip.owner_user_id),
     },
-    members: trip.members,
+    members: trip.members.map((m) => ({ id: m.id, name: m.name, linked: Boolean(m.user_id) })),
     expenses,
     duplicates: findDuplicates(expenses),
     balances,
@@ -189,8 +223,10 @@ function view(trip: StoredTrip, role: Role): TripView {
         t.amount,
         t.to_member_id === trip.leader_member_id ? trip.payout : null,
       ),
+      pay_links: { toss: t.to_member_id === trip.leader_member_id ? tossLink(t.amount, trip.payout) : null },
     })),
     readiness_errors: readinessErrors(trip.expenses),
+    my_member_id: uid ? (trip.members.find((m) => m.user_id === uid)?.id ?? null) : null,
   };
 }
 
@@ -215,17 +251,83 @@ interface Options {
 export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Api {
   const wait = (ms = delayMs) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
-  async function open(tripId: string, token: string): Promise<{ db: Db; trip: StoredTrip; role: Role }> {
+  /** Bearer의 사용자 id. 세션이 없으면 null, 틀리면 401 SESSION_EXPIRED. */
+  async function currentUser(): Promise<string | null> {
+    const session = getSession();
+    if (!session) return null;
+    const uid = store.load().access?.[await sha256(session.access_token)];
+    if (!uid) fail(401, "SESSION_EXPIRED", "로그인이 끝났어요. 다시 로그인해 주세요.");
+    return uid;
+  }
+
+  async function requireUser(): Promise<string> {
+    await wait();
+    const uid = await currentUser();
+    if (!uid) fail(401, "SESSION_EXPIRED", "로그인해 주세요.");
+    return uid;
+  }
+
+  async function open(tripId: string, token: string): Promise<{ db: Db; trip: StoredTrip; role: Role; uid: string | null }> {
     await wait();
     const hash = await sha256(token);
+    const uid = await currentUser();
     // 기다림이 끝난 뒤 읽어야 동시에 들어온 요청끼리 서로의 변경을 덮지 않는다.
     const db = store.load();
     const trip = db.trips[tripId];
-    if (!trip || !token) fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
-    const role: Role | null =
-      hash === trip.admin_token_hash ? "admin" : hash === trip.share_token_hash ? "member" : null;
+    if (!trip) fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
+    const byToken: Role | null = !token
+      ? null
+      : hash === trip.admin_token_hash
+        ? "admin"
+        : hash === trip.share_token_hash
+          ? "member"
+          : null;
+    const byUser: Role | null = !uid
+      ? null
+      : trip.owner_user_id === uid
+        ? "admin"
+        : trip.members.some((m) => m.user_id === uid)
+          ? "member"
+          : null;
+    // 둘 다 있으면 더 높은 권한을 쓴다.
+    const role = byToken === "admin" || byUser === "admin" ? "admin" : byToken ?? byUser;
     if (!role) fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
-    return { db, trip, role };
+    return { db, trip, role, uid };
+  }
+
+  function notify(trip: StoredTrip, userIds: (string | null | undefined)[], kind: AppNotification["kind"], message: string, actor: string | null) {
+    const targets = [...new Set(userIds.filter((u): u is string => Boolean(u) && u !== actor))];
+    if (!targets.length) return;
+    const db = store.load();
+    const now = new Date().toISOString().slice(0, 19);
+    const rows: StoredNotification[] = targets.map((user_id) => ({
+      id: crypto.randomUUID(),
+      user_id,
+      kind,
+      trip_id: trip.id,
+      trip_name: trip.name,
+      message,
+      created_at: now,
+      read_at: null,
+    }));
+    store.save({ ...db, notifications: [...rows, ...(db.notifications ?? [])].slice(0, 500) });
+  }
+
+  async function startSession(user: StoredUser): Promise<Session> {
+    const session: Session = {
+      access_token: randomToken(),
+      refresh_token: randomToken(),
+      expires_in: 3600,
+      user: { id: user.id, email: user.email, display_name: user.display_name },
+    };
+    const db = store.load();
+    store.save({
+      ...db,
+      access: { ...db.access, [await sha256(session.access_token)]: user.id },
+      refresh: { ...db.refresh, [await sha256(session.refresh_token)]: user.id },
+    });
+    setSession(session);
+    return session;
   }
 
   async function admin(tripId: string, token: string) {
@@ -268,6 +370,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       payout: clean.payout ?? null,
       admin_token_hash: await sha256(res.admin_token),
       share_token_hash: await sha256(res.share_token),
+      created_at: new Date().toISOString(),
       members,
       expenses: [],
       transfers: [],
@@ -275,14 +378,40 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     return { res, trip };
   }
 
-  function save(db: Db, trip: StoredTrip) {
-    store.save({ trips: { ...db.trips, [trip.id]: trip } });
+  const reminded = new Map<string, number>();
+
+  async function contactsOf(uid: string): Promise<Contact[]> {
+    const db = store.load();
+    const mine = Object.values(db.trips).filter((t) => t.owner_user_id === uid || t.members.some((m) => m.user_id === uid));
+    const ids = new Set<string>();
+    for (const t of mine) {
+      for (const m of t.members) if (m.user_id && m.user_id !== uid) ids.add(m.user_id);
+      if (t.owner_user_id && t.owner_user_id !== uid) ids.add(t.owner_user_id);
+    }
+    return [...ids]
+      .map((id) => db.users?.[id])
+      .filter((u): u is StoredUser => Boolean(u))
+      .map((u) => {
+        const [local, domain] = u.email.split("@");
+        return { user_id: u.id, display_name: u.display_name, email_hint: `${local.slice(0, 2)}***@${domain}` };
+      });
+  }
+
+  function save(_db: Db, trip: StoredTrip) {
+    // 사용자, 알림 같은 다른 표는 지금 저장된 것을 그대로 둔다.
+    const current = store.load();
+    store.save({ ...current, trips: { ...current.trips, [trip.id]: trip } });
   }
 
   return {
     async createTrip(body) {
       await wait();
+      const uid = await currentUser();
       const { res, trip } = await insertTrip(body, false);
+      if (uid) {
+        trip.owner_user_id = uid;
+        trip.members = trip.members.map((m) => (m.id === trip.leader_member_id ? { ...m, user_id: uid } : m));
+      }
       save(store.load(), trip);
       return res;
     },
@@ -319,8 +448,8 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     },
 
     async getTrip(tripId, token) {
-      const { trip, role } = await open(tripId, token);
-      return view(trip, role);
+      const { trip, role, uid } = await open(tripId, token);
+      return view(trip, role, uid);
     },
 
     async uploadReceipt(tripId, token, file) {
@@ -331,7 +460,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       if (!IMAGE_TYPES.includes(file.type)) fail(415, "UNSUPPORTED_IMAGE", "읽을 수 없는 사진이에요. JPEG, PNG, WebP, HEIC를 올려 주세요.");
       // 인식에 걸리는 시간. 그동안 바뀌었을 수 있으니 다시 읽는다.
       await wait(delayMs * 4);
-      const { db, trip, role } = await admin(tripId, token);
+      const { db, trip, role, uid } = await admin(tripId, token);
       requireOpen(trip);
       if (trip.expenses.length >= MAX_EXPENSES) fail(409, "TOO_MANY_EXPENSES", "결제는 여행당 100건까지 넣을 수 있어요.");
       const paidAt = `${trip.start_date}T12:00:00`;
@@ -352,11 +481,11 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       };
       const next = { ...trip, expenses: [...trip.expenses, expense] };
       save(db, next);
-      return view(next, role);
+      return view(next, role, uid);
     },
 
     async addExpense(tripId, token, body: ExpenseInput) {
-      const { db, trip, role } = await admin(tripId, token);
+      const { db, trip, role, uid } = await admin(tripId, token);
       requireOpen(trip);
       if (trip.expenses.length >= MAX_EXPENSES) fail(409, "TOO_MANY_EXPENSES", "결제는 여행당 100건까지 넣을 수 있어요.");
       const merchant = body.merchant_name?.trim();
@@ -380,11 +509,11 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       };
       const next = { ...trip, expenses: [...trip.expenses, expense] };
       save(db, next);
-      return view(next, role);
+      return view(next, role, uid);
     },
 
     async updateExpense(tripId, token, expenseId, patch: ExpensePatch) {
-      const { db, trip, role } = await admin(tripId, token);
+      const { db, trip, role, uid } = await admin(tripId, token);
       requireOpen(trip);
       const old = findExpense(trip, expenseId);
       const updated: Expense = { ...old };
@@ -412,7 +541,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       if (patch.excluded !== undefined) updated.excluded = patch.excluded;
       const next = { ...trip, expenses: trip.expenses.map((e) => (e.id === expenseId ? updated : e)) };
       save(db, next);
-      return view(next, role);
+      return view(next, role, uid);
     },
 
     async deleteExpense(tripId, token, expenseId) {
@@ -423,7 +552,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     },
 
     async setParticipation(tripId, token, expenseId, memberId, joined) {
-      const { db, trip, role } = await open(tripId, token);
+      const { db, trip, role, uid } = await open(tripId, token);
       requireOpen(trip);
       const old = findExpense(trip, expenseId);
       checkMembers(trip, [memberId]);
@@ -437,11 +566,11 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
         expenses: trip.expenses.map((e) => (e.id === expenseId ? { ...e, participant_ids: ids } : e)),
       };
       save(db, next);
-      return view(next, role);
+      return view(next, role, uid);
     },
 
     async finalize(tripId, token) {
-      const { db, trip, role } = await admin(tripId, token);
+      const { db, trip, role, uid } = await admin(tripId, token);
       requireOpen(trip);
       const errors = readinessErrors(trip.expenses);
       if (errors.length) fail(409, "NOT_READY", errors[0]);
@@ -452,14 +581,17 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
         transfers: planned.map((t) => ({ ...t, id: crypto.randomUUID(), sent_at: null })),
       };
       save(db, next);
-      return view(next, role);
+      notify(next, next.members.map((m) => m.user_id), "finalized", `'${next.name}' 정산이 확정됐어요. 보낼 돈을 확인해 주세요`, uid);
+      return view(next, role, uid);
     },
 
     async reopen(tripId, token) {
-      const { db, trip, role } = await admin(tripId, token);
+      const { db, trip, role, uid } = await admin(tripId, token);
       const next: StoredTrip = { ...trip, status: "open", transfers: [] };
       save(db, next);
-      return view(next, role);
+      if (trip.status === "finalized")
+        notify(next, next.members.map((m) => m.user_id), "reopened", `'${next.name}' 정산이 다시 열렸어요`, uid);
+      return view(next, role, uid);
     },
 
     async rotateShareToken(tripId, token) {
@@ -471,8 +603,168 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
     async wake() {},
 
+    async signup({ email, password, display_name }) {
+      await wait();
+      const mail = email.trim().toLowerCase();
+      const name = display_name.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) fail(422, "INVALID_REQUEST", "이메일 주소를 확인해 주세요.");
+      if (password.length < 8 || password.length > 72) fail(422, "INVALID_REQUEST", "비밀번호는 8자 이상으로 적어 주세요.");
+      if (!name || name.length > 20) fail(422, "INVALID_REQUEST", "이름은 1~20자로 적어 주세요.");
+      const db = store.load();
+      if (Object.values(db.users ?? {}).some((u) => u.email === mail)) fail(409, "EMAIL_TAKEN", "이미 가입한 이메일이에요. 로그인해 주세요.");
+      const user: StoredUser = { id: crypto.randomUUID(), email: mail, display_name: name, password_hash: await sha256(password) };
+      store.save({ ...db, users: { ...db.users, [user.id]: user } });
+      return startSession(user);
+    },
+
+    async login({ email, password }) {
+      await wait();
+      const mail = email.trim().toLowerCase();
+      const hash = await sha256(password);
+      const user = Object.values(store.load().users ?? {}).find((u) => u.email === mail && u.password_hash === hash);
+      if (!user) fail(401, "INVALID_CREDENTIALS", "이메일이나 비밀번호가 맞지 않아요.");
+      return startSession(user);
+    },
+
+    logout() {
+      setSession(null);
+    },
+
+    async me(): Promise<Me> {
+      const uid = await requireUser();
+      const db = store.load();
+      const user = db.users?.[uid];
+      if (!user) fail(401, "SESSION_EXPIRED", "로그인이 끝났어요. 다시 로그인해 주세요.");
+      const trips: MyTrip[] = Object.values(db.trips)
+        .filter((t) => t.owner_user_id === uid || t.members.some((m) => m.user_id === uid))
+        .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
+        .slice(0, 50)
+        .map((t) => {
+          const mine = t.members.find((m) => m.user_id === uid) ?? null;
+          const v = view(t, t.owner_user_id === uid ? "admin" : "member", uid);
+          return {
+            trip_id: t.id,
+            name: t.name,
+            start_date: t.start_date,
+            end_date: t.end_date,
+            status: t.status,
+            role: t.owner_user_id === uid ? "admin" : "member",
+            member_id: mine?.id ?? null,
+            member_name: mine?.name ?? null,
+            diff: mine ? (v.balances.find((b) => b.member_id === mine.id)?.diff ?? 0) : 0,
+            pending_transfers:
+              mine && t.status === "finalized" ? t.transfers.filter((x) => x.from_member_id === mine.id && !x.sent_at).length : 0,
+          };
+        });
+      const unread = (db.notifications ?? []).filter((n) => n.user_id === uid && !n.read_at).length;
+      return { user: { id: user.id, email: user.email, display_name: user.display_name }, unread, trips };
+    },
+
+    async claim(tripId, token, memberId) {
+      const uid = await requireUser();
+      const { db, trip } = await open(tripId, token);
+      const hash = await sha256(token);
+      let next: StoredTrip;
+      if (hash === trip.admin_token_hash) {
+        if (trip.owner_user_id && trip.owner_user_id !== uid) fail(409, "ALREADY_OWNED", "이미 다른 계정에 저장된 여행이에요.");
+        // 주인이 되면 총무 일행도 내 계정에 묶는다(다른 일행에 묶여 있었다면 옮긴다).
+        const leaderFree = !trip.members.find((m) => m.id === trip.leader_member_id)?.user_id;
+        next = {
+          ...trip,
+          owner_user_id: uid,
+          members: leaderFree
+            ? trip.members.map((m) =>
+                m.id === trip.leader_member_id ? { ...m, user_id: uid } : m.user_id === uid ? { ...m, user_id: null } : m,
+              )
+            : trip.members,
+        };
+      } else if (hash === trip.share_token_hash) {
+        const target = trip.members.find((m) => m.id === memberId);
+        if (!target) fail(422, "INVALID_REQUEST", INVALID);
+        if (target.user_id && target.user_id !== uid) fail(409, "MEMBER_TAKEN", "이미 다른 계정에 연결된 이름이에요.");
+        next = {
+          ...trip,
+          members: trip.members.map((m) => (m.id === target.id ? { ...m, user_id: uid } : m.user_id === uid ? { ...m, user_id: null } : m)),
+        };
+      } else {
+        fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
+      }
+      save(db, next);
+      return view(next, hash === trip.admin_token_hash ? "admin" : "member", uid);
+    },
+
+    async invite(tripId, token, target) {
+      const { db, trip, role, uid } = await admin(tripId, token);
+      const member = trip.members.find((m) => m.id === target.member_id);
+      if (!member) fail(422, "INVALID_REQUEST", INVALID);
+      const users = Object.values(db.users ?? {});
+      let user: StoredUser | undefined;
+      if ("email" in target) {
+        user = users.find((u) => u.email === target.email.trim().toLowerCase());
+      } else {
+        if (!uid) fail(401, "SESSION_EXPIRED", "로그인해 주세요.");
+        const contacts = await contactsOf(uid);
+        if (contacts.some((c) => c.user_id === target.user_id)) user = db.users?.[target.user_id];
+      }
+      if (!user) fail(404, "USER_NOT_FOUND", "가입한 계정이 없어요. 링크를 보내 주세요");
+      if (trip.members.some((m) => m.user_id === user!.id && m.id !== member.id))
+        fail(409, "MEMBER_TAKEN", "이 계정은 이미 다른 이름으로 연결돼 있어요.");
+      const next: StoredTrip = {
+        ...trip,
+        members: trip.members.map((m) => (m.id === member.id ? { ...m, user_id: user!.id } : m)),
+      };
+      save(db, next);
+      const inviter = trip.members.find((m) => m.id === trip.leader_member_id)?.name ?? "총무";
+      notify(next, [user.id], "invited", `${inviter}님이 '${trip.name}' 정산에 초대했어요`, uid);
+      return view(next, role, uid);
+    },
+
+    async contacts() {
+      return contactsOf(await requireUser());
+    },
+
+    async notifications() {
+      const uid = await requireUser();
+      return (store.load().notifications ?? [])
+        .filter((n) => n.user_id === uid)
+        .slice(0, 50)
+        .map((n) => ({
+          id: n.id,
+          kind: n.kind,
+          trip_id: n.trip_id,
+          trip_name: n.trip_name,
+          message: n.message,
+          created_at: n.created_at,
+          read: Boolean(n.read_at),
+        }));
+    },
+
+    async readNotifications() {
+      const uid = await requireUser();
+      const db = store.load();
+      const now = new Date().toISOString().slice(0, 19);
+      store.save({
+        ...db,
+        notifications: (db.notifications ?? []).map((n) => (n.user_id === uid && !n.read_at ? { ...n, read_at: now } : n)),
+      });
+    },
+
+    async remind(tripId, token, transferId) {
+      const { trip, uid } = await admin(tripId, token);
+      if (trip.status !== "finalized") fail(409, "NOT_FINALIZED", "정산을 확정한 뒤에 할 수 있어요.");
+      const t = trip.transfers.find((x) => x.id === transferId);
+      if (!t) fail(404, "TRANSFER_NOT_FOUND", "송금을 찾을 수 없어요.");
+      const sender = trip.members.find((m) => m.id === t.from_member_id);
+      if (!sender?.user_id) fail(409, "NOT_LINKED", "계정이 연결되지 않은 친구예요. 링크를 보내 주세요");
+      const key = `${trip.id}:${t.id}`;
+      const last = reminded.get(key) ?? 0;
+      if (Date.now() - last < 10 * 60 * 1000) fail(429, "RATE_LIMITED", "재촉은 10분에 한 번만 할 수 있어요.");
+      reminded.set(key, Date.now());
+      notify(trip, [sender.user_id], "reminder", `'${trip.name}' 정산에서 ${t.amount.toLocaleString("ko-KR")}원을 아직 보내지 않았어요`, uid);
+    },
+
     async markSent(tripId, token, transferId, sent) {
-      const { db, trip, role } = await open(tripId, token);
+      const { db, trip, role, uid } = await open(tripId, token);
       if (trip.status !== "finalized") fail(409, "NOT_FINALIZED", "정산을 확정한 뒤에 표시할 수 있어요.");
       if (!trip.transfers.some((t) => t.id === transferId)) fail(404, "TRANSFER_NOT_FOUND", "송금을 찾을 수 없어요.");
       const now = new Date().toISOString().slice(0, 19);
@@ -481,7 +773,13 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
         transfers: trip.transfers.map((t) => (t.id === transferId ? { ...t, sent_at: sent ? now : null } : t)),
       };
       save(db, next);
-      return view(next, role);
+      const moved = trip.transfers.find((t) => t.id === transferId)!;
+      if (sent) {
+        const sender = trip.members.find((m) => m.id === moved.from_member_id)?.name ?? "";
+        const receiver = trip.members.find((m) => m.id === moved.to_member_id)?.user_id;
+        notify(next, [receiver, trip.owner_user_id], "sent", `${sender}님이 ${moved.amount.toLocaleString("ko-KR")}원을 보냈다고 표시했어요`, uid);
+      }
+      return view(next, role, uid);
     },
   };
 }

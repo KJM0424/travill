@@ -8,6 +8,9 @@ import { migrateLegacyUrl, readToken } from "@/lib/link";
 import { dateRange } from "@/lib/format";
 import { ErrorBox, Loading, useToast, type ToastAction } from "./ui";
 import AdminView from "./AdminView";
+import AccountBadge from "./AccountBadge";
+import LoginHint from "./LoginHint";
+import { useSession } from "@/lib/account";
 import MemberView from "./MemberView";
 
 export interface TripCtx {
@@ -43,6 +46,10 @@ export default function TripScreen() {
   const { tripId } = useParams<{ tripId: string }>();
   // 서버 렌더에서는 주소의 프래그먼트를 모르므로 null로 두고 불러오는 중으로 보인다.
   const token = useSyncExternalStore(subscribeHash, currentToken, () => null);
+  // 토큰(#k=)이 없어도 로그인했으면 Bearer로 연다.
+  const session = useSession();
+  const sessionKey = session?.access_token ?? "";
+  const claimed = useRef(false);
   const [view, setViewState] = useState<TripView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { show, node } = useToast();
@@ -90,7 +97,7 @@ export default function TripScreen() {
   }, []);
 
   useEffect(() => {
-    if (!token) return;
+    if (token === null || (!token && !sessionKey)) return;
     let live = true;
     getApi()
       .then((api) => api.getTrip(tripId, token))
@@ -105,18 +112,18 @@ export default function TripScreen() {
     return () => {
       live = false;
     };
-  }, [tripId, token, setView]);
+  }, [tripId, token, sessionKey, setView]);
 
   // 친구와 총무의 변경이 서로의 화면에 몇 초 안에 보이도록 주기적으로 다시 받아 온다.
   useEffect(() => {
-    if (!token) return;
+    if (token === null || (!token && !sessionKey)) return;
     async function refresh() {
       if (!viewRef.current || holds.current > 0 || refreshing.current || document.visibilityState !== "visible") return;
       refreshing.current = true;
       const started = version.current;
       try {
         const api = await getApi();
-        const next = await api.getTrip(tripId, token!);
+        const next = await api.getTrip(tripId, token ?? "");
         if (holds.current === 0 && version.current === started) setView(next);
       } catch {
         // 조용히 넘기고 다음 차례에 다시 시도한다.
@@ -135,7 +142,22 @@ export default function TripScreen() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", refresh);
     };
-  }, [tripId, token, setView]);
+  }, [tripId, token, sessionKey, setView]);
+
+  // 총무 링크로 들어왔고 로그인한 상태면 이 여행을 내 계정에 저장한다(주인이 없을 때만).
+  const needsClaim = Boolean(token && sessionKey && view?.role === "admin" && view.trip.owned === false);
+  useEffect(() => {
+    if (!needsClaim || claimed.current || !token) return;
+    claimed.current = true;
+    getApi()
+      .then((api) => api.claim(tripId, token))
+      .then(
+        (next) => setView(next),
+        () => {
+          // 이미 다른 계정의 여행이면 링크로만 계속 쓴다.
+        },
+      );
+  }, [needsClaim, tripId, token, setView]);
 
   const run = useCallback(
     async (fn: (api: Api) => Promise<TripView | void>) => {
@@ -157,13 +179,16 @@ export default function TripScreen() {
   );
 
   if (token === null) return <Loading label="여행을 불러오는 중이에요" />;
-  if (!token) {
+  if (!token && !session) {
     return (
       <main className="px-5 pt-16">
-        <ErrorBox message="주소에 여행 열쇠가 없어요. 받은 링크를 그대로 열어 주세요." />
-        <Link href="/" className="mt-4 inline-flex min-h-12 items-center text-accent">
-          처음으로
-        </Link>
+        <ErrorBox message="주소에 여행 열쇠가 없어요. 받은 링크를 그대로 열거나, 이 여행이 저장된 계정으로 로그인해 주세요." />
+        <div className="mt-4 flex gap-4">
+          <Link href="/" className="inline-flex min-h-12 items-center text-accent">
+            처음으로
+          </Link>
+          <LoginHint plain />
+        </div>
       </main>
     );
   }
@@ -184,13 +209,16 @@ export default function TripScreen() {
     const prev = viewRef.current;
     if (!prev || next.expenses.length >= prev.expenses.length) setView(next);
   };
-  const ctx: TripCtx = { view, tripId, token, run, reload, apply, pause, toast: show };
+  const ctx: TripCtx = { view, tripId, token: token ?? "", run, reload, apply, pause, toast: show };
   return (
     <>
       <header className="px-5 pt-3">
-        <Link href="/" className="-ml-2 inline-flex min-h-11 items-center px-2 text-[15px] font-bold text-accent">
-          Travill
-        </Link>
+        <div className="flex items-center justify-between">
+          <Link href="/" className="-ml-2 inline-flex min-h-11 items-center px-2 text-[15px] font-bold text-accent">
+            Travill
+          </Link>
+          <AccountBadge />
+        </div>
         <div className="mt-2 flex items-start justify-between gap-3">
           <h1 className="text-[22px] font-bold leading-snug">{view.trip.name}</h1>
           {view.trip.status === "finalized" && (
@@ -203,6 +231,7 @@ export default function TripScreen() {
         {view.trip.is_demo && (
           <p className="mt-3 text-[14px] text-ink-2">예시 여행이에요. 마음껏 바꿔 봐도 되고, 사진 올리기만 막혀 있어요.</p>
         )}
+        {!session && view.role === "admin" && <LoginHint />}
       </header>
       {view.role === "admin" ? <AdminView ctx={ctx} /> : <MemberView ctx={ctx} />}
       {node}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getApi, type Category, type Expense } from "@/lib/api";
 import { CATEGORY_LABEL, dayLabel, timeLabel, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
+import { useIsTouch } from "@/lib/device";
 import { BottomBar, Button, Chip, Empty, Field, inputClass, Notice, Sheet, Spinner, Tag } from "./ui";
 
 const UPLOAD_CONCURRENCY = 3;
@@ -23,6 +24,9 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  // 카메라로 찍기는 터치 기기에서만 보인다(데스크톱에서는 파일 선택과 같아서).
+  const touch = useIsTouch();
   const seq = useRef(0);
   const finalized = view.trip.status === "finalized";
   const { pause } = ctx;
@@ -80,6 +84,19 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
         className="hidden"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          if (files.length) upload(files);
+        }}
+      />
+      <input
+        ref={cameraInput}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          // 값을 비워 같은 버튼으로 이어서 또 찍을 수 있게 한다.
           e.target.value = "";
           if (files.length) upload(files);
         }}
@@ -143,7 +160,23 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
 
       {view.expenses.length === 0 ? (
         <div className="px-5">
-          <Empty title="아직 결제가 없어요">
+          <Empty
+            title="아직 결제가 없어요"
+            action={
+              !finalized && !view.trip.is_demo && !uploading ? (
+                <div className="flex justify-center gap-2">
+                  {touch && (
+                    <Button variant="secondary" onClick={() => cameraInput.current?.click()}>
+                      카메라로 찍기
+                    </Button>
+                  )}
+                  <Button variant="secondary" onClick={() => fileInput.current?.click()}>
+                    사진 고르기
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
             {view.trip.is_demo ? "직접 추가로 결제를 넣어 보세요." : "영수증 사진을 올리면 AI가 읽어서 여기에 채워요."}
           </Empty>
         </div>
@@ -185,19 +218,30 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
 
       {!finalized && (
         <BottomBar>
-          <div className="flex gap-2">
-            <Button
-              className="flex-1"
-              busy={uploading}
-              disabled={view.trip.is_demo}
-              onClick={() => fileInput.current?.click()}
-            >
-              {uploading ? (left > 0 ? `읽는 중, ${left}장 남음` : "정리하는 중") : "영수증 올리기"}
+          {uploading ? (
+            <Button className="w-full" busy>
+              {left > 0 ? `읽는 중, ${left}장 남음` : "정리하는 중"}
             </Button>
-            <Button variant="secondary" className="shrink-0" onClick={() => setEditing({ mode: "add" })}>
-              직접 추가
-            </Button>
-          </div>
+          ) : (
+            <div className="flex gap-2">
+              {touch && (
+                <Button className="flex-1 whitespace-nowrap px-3 text-[15px]" disabled={view.trip.is_demo} onClick={() => cameraInput.current?.click()}>
+                  카메라로 찍기
+                </Button>
+              )}
+              <Button
+                variant={touch ? "secondary" : "primary"}
+                className={touch ? "flex-1 whitespace-nowrap px-3 text-[15px]" : "flex-1"}
+                disabled={view.trip.is_demo}
+                onClick={() => fileInput.current?.click()}
+              >
+                {touch ? "사진 고르기" : "영수증 올리기"}
+              </Button>
+              <Button variant="secondary" className="shrink-0 whitespace-nowrap px-3 text-[15px]" onClick={() => setEditing({ mode: "add" })}>
+                직접 추가
+              </Button>
+            </div>
+          )}
           {view.trip.is_demo && <p className="mt-2 text-[13px] text-ink-3">예시 여행에서는 사진을 올릴 수 없어요.</p>}
         </BottomBar>
       )}
