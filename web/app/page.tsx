@@ -27,7 +27,7 @@ export default function Home() {
     try {
       const api = await getApi();
       const res = await api.createDemoTrip();
-      saveTrip({ ...res, name: "예시 여행" });
+      saveTrip({ ...res, name: "예시 여행", demo: true });
       router.push(tripPath(res.trip_id, res.admin_token));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "예시 여행을 열지 못했어요. 잠시 뒤 다시 시도해 주세요.");

@@ -165,3 +165,14 @@ describe("fake api: 확정과 송금", () => {
     });
   });
 });
+
+describe("fake api: 친구 링크 다시 만들기", () => {
+  it("새 친구 토큰이 나오고 예전 친구 링크는 막혀요", async () => {
+    const { trip_id, admin_token, share_token } = await fresh();
+    const { share_token: next } = await api.rotateShareToken(trip_id, admin_token);
+    expect(next).not.toBe(share_token);
+    expect((await api.getTrip(trip_id, next)).role).toBe("member");
+    await expect(api.getTrip(trip_id, share_token)).rejects.toMatchObject({ status: 404 });
+    await expect(api.rotateShareToken(trip_id, next)).rejects.toMatchObject({ status: 403 });
+  });
+});

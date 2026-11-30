@@ -127,6 +127,35 @@ export interface Api {
   finalize(tripId: string, token: string): Promise<TripView>;
   reopen(tripId: string, token: string): Promise<TripView>;
   markSent(tripId: string, token: string, transferId: string, sent: boolean): Promise<TripView>;
+  /** 친구 토큰을 새로 만든다. 예전 친구 링크는 막힌다. */
+  rotateShareToken(tripId: string, token: string): Promise<{ share_token: string }>;
+  /** 잠든 서버를 미리 깨운다(GET /health). 결과는 쓰지 않는다. */
+  wake(): Promise<void>;
+}
+
+// 무료 서버는 한동안 쓰지 않으면 잠들어 첫 요청이 1분 가까이 걸린다.
+// 조회와 만들기가 이 시간을 넘기면 "깨우는 중"으로 알리고 WAKE_TIMEOUT_MS까지 기다린다.
+// 끊고 다시 보내지 않는다(만들기가 두 번 실행되지 않게).
+export const SLOW_AFTER_MS = 8_000;
+const WAKE_TIMEOUT_MS = 90_000;
+
+let slowCount = 0;
+const wakeListeners = new Set<() => void>();
+
+function setSlow(delta: number) {
+  slowCount += delta;
+  wakeListeners.forEach((fn) => fn());
+}
+
+/** 지금 서버를 깨우는 중인지(느린 요청이 하나라도 있는지). */
+export function isServerWaking(): boolean {
+  return slowCount > 0;
+}
+
+/** useSyncExternalStore용 구독. */
+export function subscribeServerWaking(onChange: () => void): () => void {
+  wakeListeners.add(onChange);
+  return () => wakeListeners.delete(onChange);
 }
 
 const TIMEOUT_MS = 15_000;
@@ -142,7 +171,7 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
   async function request<T>(
     method: string,
     path: string,
-    opts: { token?: string; json?: unknown; form?: FormData; timeoutMs?: number } = {},
+    opts: { token?: string; json?: unknown; form?: FormData; timeoutMs?: number; wakes?: boolean } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts.token) headers["x-trip-token"] = opts.token;
@@ -155,16 +184,26 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
     }
 
     let res: Response;
+    let slow = false;
+    const slowTimer = opts.wakes
+      ? setTimeout(() => {
+          slow = true;
+          setSlow(1);
+        }, SLOW_AFTER_MS)
+      : null;
     try {
       res = await fetchImpl(`${root}${path}`, {
         method,
         headers,
         body,
-        signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? (opts.wakes ? WAKE_TIMEOUT_MS : TIMEOUT_MS)),
         referrerPolicy: "no-referrer",
       });
     } catch {
       throw new ApiError(0, "NETWORK_ERROR", NETWORK_ERROR_MESSAGE);
+    } finally {
+      if (slowTimer) clearTimeout(slowTimer);
+      if (slow) setSlow(-1);
     }
 
     if (res.status === 204) return undefined as T;
@@ -190,9 +229,9 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
     `${trip(id)}/expenses/${encodeURIComponent(expenseId)}`;
 
   return {
-    createTrip: (body) => request("POST", "/api/trips", { json: body }),
-    createDemoTrip: () => request("POST", "/api/demo-trip"),
-    getTrip: (id, token) => request("GET", trip(id), { token }),
+    createTrip: (body) => request("POST", "/api/trips", { json: body, wakes: true }),
+    createDemoTrip: () => request("POST", "/api/demo-trip", { wakes: true }),
+    getTrip: (id, token) => request("GET", trip(id), { token, wakes: true }),
     uploadReceipt: (id, token, file) => {
       const form = new FormData();
       form.append("file", file);
@@ -214,6 +253,14 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
         token,
         json: { sent },
       }),
+    rotateShareToken: (id, token) => request("POST", `${trip(id)}/share-token`, { token }),
+    wake: async () => {
+      try {
+        await request("GET", "/health", { wakes: true });
+      } catch {
+        // 깨우기만 하면 되므로 결과는 버린다.
+      }
+    },
   };
 }
 
