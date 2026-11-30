@@ -1,0 +1,172 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { Transfer } from "@/lib/api";
+import { APP_LINKS } from "@/lib/apps";
+import { useIsTouch } from "@/lib/device";
+import { copyText, won } from "@/lib/format";
+import { messageWithLink, shareOrCopy } from "@/lib/share";
+import type { TripCtx } from "./TripScreen";
+import { Button, Sheet } from "./ui";
+
+/**
+ * 보내는 사람의 송금 한 건. 버튼 한 번에 계좌와 금액을 복사하고 송금 앱을 열 수 있게 하며,
+ * 다른 앱에 갔다 돌아오면 "송금을 마쳤나요?"를 묻는다.
+ */
+export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: Transfer; friendUrl: string | null }) {
+  const { view, tripId, token, run, toast } = ctx;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const to = view.members.find((m) => m.id === t.to_member_id)?.name ?? "";
+
+  async function markSent(sent: boolean) {
+    if (busy || !t.id) return false;
+    setBusy(true);
+    const ok = await run((api) => api.markSent(tripId, token, t.id!, sent));
+    setBusy(false);
+    if (ok) toast(sent ? "보냈다고 표시했어요" : "표시를 지웠어요");
+    return ok;
+  }
+
+  async function start() {
+    if (!t.pay) return;
+    const copied = await copyText(t.pay.copy_text);
+    if (!copied) toast("복사하지 못했어요. 아래 계좌를 직접 적어 주세요.");
+    setOpen(true);
+  }
+
+  async function askAccount() {
+    const text = messageWithLink(`${to}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`, friendUrl);
+    const result = await shareOrCopy(text);
+    if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
+    if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+  }
+
+  return (
+    <li className="border-b border-line py-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-[17px] font-semibold">{to}님께</p>
+        <p className="text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+      </div>
+      {t.sent_at ? (
+        <div className="mt-3 flex min-h-12 items-center justify-between rounded-xl bg-ok-soft px-4">
+          <span className="font-semibold text-ok">보냈어요</span>
+          <button type="button" disabled={busy} onClick={() => markSent(false)} className="-mr-2 min-h-11 px-2 text-[15px] text-ok underline underline-offset-2">
+            표시 지우기
+          </button>
+        </div>
+      ) : t.pay ? (
+        <>
+          <Button className="mt-3 w-full" onClick={start}>
+            {to}에게 {won(t.amount)} 보내기
+          </Button>
+          <p className="mt-1 text-[13px] text-ink-3">누르면 계좌와 금액이 복사돼요.</p>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-[15px] text-ink-2">{to}님이 아직 받을 계좌를 넣지 않았어요.</p>
+          <div className="mt-2 flex gap-2">
+            <Button variant="secondary" className="flex-1" onClick={askAccount}>
+              계좌 알려 달라고 하기
+            </Button>
+            <Button variant="secondary" className="shrink-0" busy={busy} onClick={() => markSent(true)}>
+              보냈어요
+            </Button>
+          </div>
+        </>
+      )}
+      {open && t.pay && <SendSheet t={t} to={to} onClose={() => setOpen(false)} onSent={() => markSent(true)} busy={busy} />}
+    </li>
+  );
+}
+
+function SendSheet({
+  t,
+  to,
+  onClose,
+  onSent,
+  busy,
+}: {
+  t: Transfer;
+  to: string;
+  onClose: () => void;
+  onSent: () => Promise<boolean>;
+  busy: boolean;
+}) {
+  const pay = t.pay!;
+  const touch = useIsTouch();
+  const [returned, setReturned] = useState(false);
+
+  // 다른 앱(또는 탭)에 갔다가 돌아오면 송금을 마쳤는지 묻는다.
+  useEffect(() => {
+    let left = false;
+    const onChange = () => {
+      if (document.visibilityState === "hidden") left = true;
+      else if (left) setReturned(true);
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+
+  if (returned) {
+    return (
+      <Sheet title="송금을 마쳤나요?" onClose={onClose}>
+        <p className="pt-1 text-[15px] text-ink-2">
+          {to}님께 {won(t.amount)}을 보냈다면 표시해 주세요. {to}님에게도 알려져요.
+        </p>
+        <div className="mt-5 flex flex-col gap-2 pb-2">
+          <Button className="w-full" busy={busy} onClick={async () => (await onSent()) && onClose()}>
+            보냈어요
+          </Button>
+          <Button variant="secondary" className="w-full" onClick={onClose}>
+            아직이에요
+          </Button>
+        </div>
+      </Sheet>
+    );
+  }
+
+  const appLink = "flex min-h-12 w-full items-center justify-center rounded-xl px-4 font-semibold";
+  return (
+    <Sheet title="계좌와 금액을 복사했어요" onClose={onClose}>
+      <dl className="mt-1 border-t border-line">
+        {pay.account_number && (
+          <Row label="계좌" value={`${pay.bank ?? ""} ${pay.account_number}`.trim()} big />
+        )}
+        {pay.account_holder && <Row label="예금주" value={pay.account_holder} />}
+        <Row label="금액" value={won(t.amount)} big />
+      </dl>
+      <p className="mt-3 text-[14px] text-ink-3">토스나 은행 앱을 열면 복사한 계좌로 바로 보낼 수 있어요.</p>
+      <div className="mt-4 flex flex-col gap-2 pb-2">
+        {pay.toss_me ? (
+          <a href={pay.toss_me} target="_blank" rel="noopener noreferrer" className={`${appLink} bg-accent text-white active:bg-accent-press`}>
+            토스 열기
+          </a>
+        ) : (
+          touch && (
+            <a href={APP_LINKS.toss} className={`${appLink} bg-accent text-white active:bg-accent-press`}>
+              토스 열기
+            </a>
+          )
+        )}
+        {touch && (
+          <a href={APP_LINKS.kakaobank} className={`${appLink} bg-surface text-ink active:bg-line`}>
+            카카오뱅크 열기
+          </a>
+        )}
+        <Button variant="plain" className="w-full" onClick={onClose}>
+          다른 앱으로 보낼게요
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+function Row({ label, value, big = false }: { label: string; value: string; big?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-line py-3">
+      <dt className="shrink-0 text-[15px] text-ink-3">{label}</dt>
+      <dd className={`text-right tabular-nums ${big ? "text-[19px] font-bold" : "text-[16px]"}`}>{value}</dd>
+    </div>
+  );
+}

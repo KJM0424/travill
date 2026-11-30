@@ -7,6 +7,8 @@ import { useSession } from "@/lib/account";
 import { copyText, tripUrl, won } from "@/lib/format";
 import { canShare, messageWithLink, shareOrCopy } from "@/lib/share";
 import { cleanTossId } from "@/lib/toss";
+import SendTransfer from "./SendTransfer";
+import PayoutForm from "./PayoutForm";
 import type { TripCtx } from "./TripScreen";
 import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
@@ -73,14 +75,37 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
     const ask = `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`;
     const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
     // 카카오톡에서는 https 주소만 눌리므로 토스 주소를 먼저 둔다.
-    const tossMe = t.pay_links?.toss_me;
-    const text = tossMe
-      ? [ask, `토스로 보내기: ${tossMe}`, ...(friendUrl ? [`내역 보기: ${friendUrl}`] : [])].join("\n")
-      : messageWithLink(ask, friendUrl);
+    const pay = t.pay;
+    const tossMe = pay?.toss_me ?? t.pay_links?.toss_me;
+    const account =
+      pay?.account_number && `${pay.bank ?? ""} ${pay.account_number}`.trim() + (pay.account_holder ? ` (${pay.account_holder})` : "");
+    const text =
+      account || tossMe
+        ? [
+            ask,
+            ...(account ? [account] : []),
+            ...(tossMe ? [`토스로 보내기: ${tossMe}`] : []),
+            ...(friendUrl ? [`내역 보기: ${friendUrl}`] : []),
+          ].join("\n")
+        : messageWithLink(ask, friendUrl);
     const result = await shareOrCopy(text);
     if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
     if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
   }
+
+  /** 받을 계좌가 없는 사람에게 계좌를 넣어 달라고 부탁한다. */
+  async function askAccount(memberId: string) {
+    const text = messageWithLink(
+      `${name.get(memberId)}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`,
+      shareToken ? tripUrl(tripId, shareToken) : null,
+    );
+    const result = await shareOrCopy(text);
+    if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
+    if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+  }
+  // 서버가 송금별 계좌(pay)를 줄 때만: 받을 돈이 있는데 계좌가 없는 사람.
+  const noAccount = [...new Set(view.transfers.filter((t) => t.pay === null).map((t) => t.to_member_id))];
+  const leaderSends = finalized ? view.transfers.filter((t) => t.from_member_id === view.trip.leader_member_id && t.pay !== undefined) : [];
 
   async function remind(id: string) {
     if (await act(`remind-${id}`, (api) => api.remind(tripId, token, id), "재촉 알림을 보냈어요")) {
@@ -100,6 +125,35 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
 
   return (
     <div className="px-5 pt-6">
+      {noAccount.length > 0 && (
+        <Notice tone="warn" className="mb-6">
+          <p className="font-semibold">받을 계좌가 없는 사람이 {noAccount.length}명 있어요</p>
+          <ul className="mt-1">
+            {noAccount.map((id) => (
+              <li key={id} className="flex min-h-11 items-center justify-between gap-3">
+                <span>{name.get(id)}</span>
+                <button type="button" onClick={() => askAccount(id)} className="min-h-11 px-1 font-semibold underline underline-offset-2">
+                  요청 보내기
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+
+      {leaderSends.length > 0 && (
+        <section className="mb-8" aria-labelledby="my-send-title">
+          <h2 id="my-send-title" className="text-[17px] font-bold">
+            내가 보낼 돈
+          </h2>
+          <ul className="mt-1">
+            {leaderSends.map((t) => (
+              <SendTransfer key={t.id ?? t.to_member_id} ctx={ctx} t={t} friendUrl={shareToken ? tripUrl(tripId, shareToken) : null} />
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section aria-labelledby="transfers-title">
         <div className="flex items-baseline justify-between">
           <h2 id="transfers-title" className="text-[17px] font-bold">
@@ -352,6 +406,21 @@ function Members({ ctx }: { ctx: TripCtx }) {
   const session = useSession();
   const [inviting, setInviting] = useState<string | null>(null);
   const target = view.members.find((m) => m.id === inviting);
+  const [editingPayout, setEditingPayout] = useState<string | null>(null);
+  const payoutOf = view.members.find((m) => m.id === editingPayout);
+  const { tripId, token, run, toast } = ctx;
+
+  async function savePayout(memberId: string, payout: Payout) {
+    // 총무 일행은 예전 경로(PATCH payout)로, 다른 일행은 사람별 경로로 저장한다.
+    const ok = await run((api) =>
+      memberId === view.trip.leader_member_id ? api.updatePayout(tripId, token, payout) : api.setMemberPayout(tripId, token, memberId, payout),
+    );
+    if (ok) {
+      toast("받을 계좌를 저장했어요");
+      setEditingPayout(null);
+    }
+    return ok;
+  }
   const unlinked = view.members.filter((m) => !m.linked);
   return (
     <>
@@ -366,7 +435,18 @@ function Members({ ctx }: { ctx: TripCtx }) {
                 {m.name}
                 {m.id === view.trip.leader_member_id && <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>}
               </span>
-              {m.linked && <Tag tone="ok">연결됨</Tag>}
+              <span className="flex shrink-0 items-center gap-2">
+                {m.linked && <Tag tone="ok">연결됨</Tag>}
+                {m.payout !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPayout(m.id)}
+                    className={`-mr-2 min-h-11 px-2 text-[14px] ${m.payout ? "text-ink-2" : "font-semibold text-accent"}`}
+                  >
+                    {m.payout ? "계좌 있음" : "계좌 넣기"}
+                  </button>
+                )}
+              </span>
             </li>
           ))}
         </ul>
@@ -391,6 +471,13 @@ function Members({ ctx }: { ctx: TripCtx }) {
             ))}
           </ul>
         </details>
+      )}
+      {payoutOf && (
+        <Sheet title={`${payoutOf.name}님의 받을 계좌`} onClose={() => setEditingPayout(null)}>
+          <div className="pt-2 pb-2">
+            <PayoutForm initial={payoutOf.payout} onSave={(p) => savePayout(payoutOf.id, p)} />
+          </div>
+        </Sheet>
       )}
       {target && <InviteSheet ctx={ctx} memberId={target.id} memberName={target.name} loggedIn={Boolean(session)} onClose={() => setInviting(null)} />}
     </>

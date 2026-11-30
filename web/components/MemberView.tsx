@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import type { Expense } from "@/lib/api";
-import { dayLabel, won } from "@/lib/format";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { Expense, Payout } from "@/lib/api";
+import SendTransfer from "./SendTransfer";
+import PayoutForm from "./PayoutForm";
+import { dayLabel, tripUrl, won } from "@/lib/format";
 import { loadMe, saveMe, subscribeLocal } from "@/lib/local";
 import type { TripCtx } from "./TripScreen";
-import { Button, CopyButton, Empty, Loading, Notice, Tag } from "./ui";
+import { Button, CopyButton, Empty, Loading, Notice, Sheet, Tag } from "./ui";
 import LoginHint from "./LoginHint";
 import { useSession } from "@/lib/account";
 import { useIsTouch } from "@/lib/device";
@@ -104,6 +106,13 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
     if (ok) toast(sent ? "보냈다고 표시했어요" : "표시를 지웠어요");
   }
 
+  // 첫 화면의 "바로 가기"(?focus=send)로 왔으면 보내기 행으로 내려간다.
+  useEffect(() => {
+    if (!window.location.search.includes("focus=send")) return;
+    const timer = setTimeout(() => document.getElementById("send")?.scrollIntoView({ block: "start" }), 300);
+    return () => clearTimeout(timer);
+  }, []);
+
   const sendTotal = outgoing.reduce((s, t) => s + t.amount, 0);
   const receiveTotal = incoming.reduce((s, t) => s + t.amount, 0);
   let label: string;
@@ -143,6 +152,8 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
         )}
       </div>
 
+      <MyPayout ctx={ctx} me={me} receiving={balance?.diff ?? 0} />
+
       <section className="mt-4 border-b border-line pb-6">
         <p className="text-[15px] text-ink-2">{label}</p>
         <p className="mt-1 text-[34px] font-bold leading-tight tabular-nums">{won(amount)}</p>
@@ -155,10 +166,12 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
       </section>
 
       {finalized && outgoing.length > 0 && (
-        <section className="mt-6">
+        <section id="send" className="mt-6 scroll-mt-4">
           <h2 className="text-[17px] font-bold">보내기</h2>
           <ul className="mt-2">
             {outgoing.map((t) => {
+              // 서버가 송금별 계좌(pay)를 주면 버튼 한 번으로 보내는 행을, 아니면 예전 행을 쓴다.
+              if (t.pay !== undefined) return <SendTransfer key={t.id ?? t.to_member_id} ctx={ctx} t={t} friendUrl={token ? tripUrl(tripId, token) : null} />;
               const toLeader = t.to_member_id === view.trip.leader_member_id;
               const account = toLeader && payout?.bank && payout.account_number ? `${payout.bank} ${payout.account_number}` : null;
               return (
@@ -342,5 +355,61 @@ function ExpenseList({
         );
       })}
     </ul>
+  );
+}
+
+/** 받을 돈이 있는데 계좌가 없으면 맨 위에서 받는다. 넣은 뒤에는 한 줄과 고치기. */
+function MyPayout({ ctx, me, receiving }: { ctx: TripCtx; me: string; receiving: number }) {
+  const { view, tripId, token, run, toast } = ctx;
+  const session = useSession();
+  const [editing, setEditing] = useState(false);
+  const member = view.members.find((m) => m.id === me);
+  // 서버가 사람별 계좌를 아직 주지 않으면(undefined) 이 구역을 그리지 않는다.
+  if (!member || member.payout === undefined) return null;
+  const payout = member.payout;
+
+  async function save(next: Payout) {
+    const ok = await run((api) => api.setMemberPayout(tripId, token, me, next));
+    if (ok) {
+      toast("받을 계좌를 저장했어요");
+      setEditing(false);
+    }
+    return ok;
+  }
+  const note = session ? "다음 여행에도 이 계좌를 쓸게요." : undefined;
+
+  if (!payout) {
+    if (receiving <= 0) return null;
+    return (
+      <section className="mt-6 rounded-xl bg-accent-soft px-4 py-4" aria-labelledby="my-payout-title">
+        <h2 id="my-payout-title" className="text-[17px] font-bold text-ink">
+          받을 돈이 {won(receiving)} 있어요. 받을 계좌를 알려 주세요
+        </h2>
+        <div className="mt-4">
+          <PayoutForm initial={null} submitLabel="받을 계좌 저장" onSave={save} note={note} />
+        </div>
+      </section>
+    );
+  }
+  const tail = payout.account_number ? payout.account_number.replace(/\D/g, "").slice(-4) : null;
+  return (
+    <div className="mt-4 flex min-h-11 items-center justify-between gap-3 text-[15px]">
+      <p className="text-ink-2">
+        받을 계좌{" "}
+        <span className="font-semibold text-ink">
+          {tail ? `${payout.bank ?? ""} ${tail}`.trim() : `토스 @${payout.toss_id}`}
+        </span>
+      </p>
+      <button type="button" onClick={() => setEditing(true)} className="-mr-2 min-h-11 px-2 font-semibold text-accent">
+        고치기
+      </button>
+      {editing && (
+        <Sheet title="받을 계좌 고치기" onClose={() => setEditing(false)}>
+          <div className="pt-2 pb-2">
+            <PayoutForm initial={payout} onSave={save} note={note} />
+          </div>
+        </Sheet>
+      )}
+    </div>
   );
 }

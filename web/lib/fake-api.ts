@@ -15,6 +15,7 @@ import {
   type Member,
   type MyTrip,
   type Payout,
+  type Pay,
   type Session,
   type Role,
   type TripStatus,
@@ -64,6 +65,7 @@ interface StoredUser {
   email: string;
   display_name: string;
   password_hash: string;
+  payout?: Payout | null;
 }
 
 interface StoredNotification extends Omit<AppNotification, "read"> {
@@ -185,6 +187,35 @@ function cleanPayout(input: Payout | null | undefined): Payout | null {
   };
 }
 
+/** 일행의 받을 계좌. 예전에 저장된 여행은 총무 일행만 trip.payout에 있다. */
+function memberPayout(trip: StoredTrip, memberId: string): Payout | null {
+  const m = trip.members.find((x) => x.id === memberId);
+  if (m?.payout !== undefined) return m.payout;
+  return memberId === trip.leader_member_id ? trip.payout : null;
+}
+
+/** 일행의 받을 계좌를 바꾼다. 총무 일행이면 trip.payout도 같이 바꾼다. */
+function withMemberPayout(trip: StoredTrip, memberId: string, payout: Payout | null): StoredTrip {
+  return {
+    ...trip,
+    payout: memberId === trip.leader_member_id ? payout : trip.payout,
+    members: trip.members.map((m) => (m.id === memberId ? { ...m, payout } : m)),
+  };
+}
+
+function payFor(amount: number, payout: Payout | null): Pay | null {
+  if (!payout || !(payout.account_number || payout.toss_id)) return null;
+  const digits = payout.account_number?.replace(/\D/g, "") || null;
+  const tossMe = payout.toss_id ? tossMeUrl(payout.toss_id) : null;
+  return {
+    bank: payout.bank,
+    account_number: digits,
+    account_holder: payout.account_holder,
+    toss_me: tossMe,
+    copy_text: digits ? `${payout.bank ? `${payout.bank} ` : ""}${digits} ${amount}원` : `${amount}원`,
+  };
+}
+
 function tossLink(amount: number, payout: Payout | null): string | null {
   if (!payout?.bank || !payout.account_number) return null;
   const account = payout.account_number.replace(/\D/g, "");
@@ -209,10 +240,10 @@ function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView
       leader_member_id: trip.leader_member_id,
       status: trip.status,
       is_demo: trip.is_demo,
-      payout: trip.payout,
+      payout: memberPayout(trip, trip.leader_member_id),
       owned: Boolean(trip.owner_user_id),
     },
-    members: trip.members.map((m) => ({ id: m.id, name: m.name, linked: Boolean(m.user_id) })),
+    members: trip.members.map((m) => ({ id: m.id, name: m.name, linked: Boolean(m.user_id), payout: memberPayout(trip, m.id) })),
     expenses,
     duplicates: findDuplicates(expenses),
     balances,
@@ -227,12 +258,13 @@ function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView
         name.get(t.from_member_id) ?? "",
         name.get(t.to_member_id) ?? "",
         t.amount,
-        t.to_member_id === trip.leader_member_id ? trip.payout : null,
+        memberPayout(trip, t.to_member_id),
       ),
       pay_links: {
-        toss: t.to_member_id === trip.leader_member_id ? tossLink(t.amount, trip.payout) : null,
-        toss_me: t.to_member_id === trip.leader_member_id && trip.payout?.toss_id ? tossMeUrl(trip.payout.toss_id) : null,
+        toss: tossLink(t.amount, memberPayout(trip, t.to_member_id)),
+        toss_me: memberPayout(trip, t.to_member_id)?.toss_id ? tossMeUrl(memberPayout(trip, t.to_member_id)!.toss_id!) : null,
       },
+      pay: payFor(t.amount, memberPayout(trip, t.to_member_id)),
     })),
     readiness_errors: readinessErrors(trip.expenses),
     my_member_id: uid ? (trip.members.find((m) => m.user_id === uid)?.id ?? null) : null,
@@ -377,6 +409,20 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
   const reminded = new Map<string, number>();
 
+  /** 계정이 일행에 묶일 때, 그 일행의 계좌가 비어 있으면 계정의 기본 계좌를 복사한다. */
+  function withDefaultPayout(trip: StoredTrip, memberId: string, uid: string): StoredTrip {
+    const fallback = store.load().users?.[uid]?.payout;
+    if (!fallback || memberPayout(trip, memberId)) return trip;
+    return withMemberPayout(trip, memberId, fallback);
+  }
+
+  function saveUserPayout(uid: string, payout: Payout | null) {
+    const db = store.load();
+    const user = db.users?.[uid];
+    if (!user) return;
+    store.save({ ...db, users: { ...db.users, [uid]: { ...user, payout } } });
+  }
+
   async function contactsOf(uid: string): Promise<Contact[]> {
     const db = store.load();
     const mine = Object.values(db.trips).filter((t) => t.owner_user_id === uid || t.members.some((m) => m.user_id === uid));
@@ -405,11 +451,13 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       await wait();
       const uid = await currentUser();
       const { res, trip } = await insertTrip(body);
+      trip.members = trip.members.map((m) => (m.id === trip.leader_member_id ? { ...m, payout: trip.payout } : m));
       if (uid) {
         trip.owner_user_id = uid;
         // me가 일행에 있으면 그 일행을, 없으면 총무 일행을 내 계정에 묶는다.
         const mine = trip.members.find((m) => m.name === body.me?.trim())?.id ?? trip.leader_member_id;
         trip.members = trip.members.map((m) => (m.id === mine ? { ...m, user_id: uid } : m));
+        Object.assign(trip, withDefaultPayout(trip, mine, uid));
       }
       save(store.load(), trip);
       return res;
@@ -570,9 +618,27 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
     async wake() {},
 
+    async setMemberPayout(tripId, token, memberId, payout) {
+      const { db, trip, role, uid } = await open(tripId, token);
+      const member = trip.members.find((m) => m.id === memberId);
+      if (!member) fail(404, "MEMBER_NOT_FOUND", "일행을 찾을 수 없어요.");
+      const clean = cleanPayout(payout);
+      const next = withMemberPayout(trip, memberId, clean);
+      save(db, next);
+      // 내 계좌를 넣었고 계정의 기본 계좌가 비어 있으면 거기에도 저장한다.
+      if (uid && member.user_id === uid && clean && !store.load().users?.[uid]?.payout) saveUserPayout(uid, clean);
+      return view(next, role, uid);
+    },
+
+    async setMyPayout(payout) {
+      const uid = await requireUser();
+      saveUserPayout(uid, cleanPayout(payout));
+      return this.me();
+    },
+
     async updatePayout(tripId, token, payout) {
       const { db, trip, role, uid } = await admin(tripId, token);
-      const next: StoredTrip = { ...trip, payout: cleanPayout(payout) };
+      const next = withMemberPayout(trip, trip.leader_member_id, cleanPayout(payout));
       save(db, next);
       return view(next, role, uid);
     },
@@ -631,7 +697,7 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
           };
         });
       const unread = (db.notifications ?? []).filter((n) => n.user_id === uid && !n.read_at).length;
-      return { user: { id: user.id, email: user.email, display_name: user.display_name }, unread, trips };
+      return { user: { id: user.id, email: user.email, display_name: user.display_name, payout: user.payout ?? null }, unread, trips };
     },
 
     async claim(tripId, token, memberId) {
@@ -663,6 +729,8 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       } else {
         fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
       }
+      const mineId = next.members.find((m) => m.user_id === uid)?.id;
+      if (mineId) next = withDefaultPayout(next, mineId, uid);
       save(db, next);
       return view(next, hash === trip.admin_token_hash ? "admin" : "member", uid);
     },
@@ -683,10 +751,11 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       if (!user) fail(404, "USER_NOT_FOUND", "가입한 계정이 없어요. 링크를 보내 주세요");
       if (trip.members.some((m) => m.user_id === user!.id && m.id !== member.id))
         fail(409, "MEMBER_TAKEN", "이 계정은 이미 다른 이름으로 연결돼 있어요.");
-      const next: StoredTrip = {
-        ...trip,
-        members: trip.members.map((m) => (m.id === member.id ? { ...m, user_id: user!.id } : m)),
-      };
+      const next = withDefaultPayout(
+        { ...trip, members: trip.members.map((m) => (m.id === member.id ? { ...m, user_id: user!.id } : m)) },
+        member.id,
+        user.id,
+      );
       save(db, next);
       const inviter = trip.members.find((m) => m.id === trip.leader_member_id)?.name ?? "총무";
       notify(next, [user.id], "invited", `${inviter}님이 '${trip.name}' 정산에 초대했어요`, uid);

@@ -117,7 +117,10 @@ export default function MyHome({ me, failed, onRetry }: { me: Me | null; failed:
           <ul className="mt-2 border-t border-line">
             {tasks.map(({ trip, title, detail }) => (
               <li key={trip.trip_id} className="border-b border-line">
-                <Link href={tripHref(trip.trip_id)} className="flex min-h-16 items-center justify-between gap-3 py-3 active:bg-surface">
+                <Link
+                  href={trip.status === "finalized" && trip.pending_transfers > 0 ? `${tripHref(trip.trip_id)}?focus=send` : tripHref(trip.trip_id)}
+                  className="flex min-h-16 items-center justify-between gap-3 py-3 active:bg-surface"
+                >
                   <div className="min-w-0">
                     <p className="font-semibold tabular-nums">{title}</p>
                     <p className="mt-0.5 truncate text-[14px] text-ink-3">{detail}</p>
