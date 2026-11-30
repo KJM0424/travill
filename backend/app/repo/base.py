@@ -17,6 +17,7 @@ class TripRow:
     admin_token_hash: str
     share_token_hash: str
     is_demo: bool = False
+    owner_user_id: str | None = None
 
 
 @dataclass
@@ -25,6 +26,7 @@ class MemberRow:
     trip_id: str
     name: str
     position: int
+    user_id: str | None = None
 
 
 @dataclass
@@ -53,6 +55,29 @@ class TransferRow:
     to_member_id: str
     amount: int
     sent_at: datetime | None = None
+
+
+@dataclass
+class Profile:
+    user_id: str
+    email: str
+    display_name: str
+
+
+@dataclass
+class Notification:
+    id: str
+    user_id: str
+    trip_id: str | None
+    kind: str
+    message: str
+    created_at: datetime
+    read_at: datetime | None = None
+    trip_name: str | None = None
+
+
+class AccountsNotReady(Exception):
+    """003_accounts.sql을 실행하지 않은 DB. 계정 기능만 503이 된다."""
 
 
 @dataclass
@@ -119,4 +144,48 @@ class TripRepo(Protocol):
 
     def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
         """친구 토큰의 해시를 바꾼다. 예전 친구 링크는 바로 쓸 수 없게 된다."""
+        ...
+
+
+class AccountRepo(Protocol):
+    """계정 기능의 저장소. 003을 실행하지 않은 DB에서는 AccountsNotReady를 낸다."""
+
+    def accounts_ready(self) -> bool:
+        """003_accounts.sql이 적용됐는지."""
+        ...
+
+    def upsert_profile(self, profile: Profile) -> None:
+        """가입한 계정의 이메일과 이름."""
+        ...
+
+    def profile_by_email(self, email: str) -> Profile | None:
+        """이메일로 계정 찾기."""
+        ...
+
+    def profiles(self, user_ids: list[str]) -> list[Profile]:
+        """여러 계정."""
+        ...
+
+    def set_trip_owner(self, trip_id: str, user_id: str) -> None:
+        """여행의 주인."""
+        ...
+
+    def link_member(self, trip_id: str, member_id: str, user_id: str) -> None:
+        """일행을 계정에 묶는다. 그 계정이 같은 여행의 다른 일행에 묶여 있었으면 옮긴다."""
+        ...
+
+    def user_trips(self, user_id: str, limit: int = 50) -> list[TripState]:
+        """내가 주인이거나 내 계정에 묶인 일행이 있는 여행. 최근 만든 순."""
+        ...
+
+    def add_notifications(self, items: list[Notification]) -> None:
+        """알림을 넣는다."""
+        ...
+
+    def notifications(self, user_id: str, limit: int = 50) -> list[Notification]:
+        """최근 알림. trip_name을 채운다."""
+        ...
+
+    def mark_read(self, user_id: str, read_at: datetime) -> None:
+        """안 읽은 알림을 모두 읽음으로."""
         ...

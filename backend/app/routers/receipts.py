@@ -9,11 +9,11 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.concurrency import run_in_threadpool
 
 from app import service
-from app.auth import Role, require_admin, resolve
+from app.auth import Role, linked_member_id, require_admin, resolve_access
 from app.errors import AppError
 from app.recognition import service as recognition
 from app.repo.base import TripState
-from app.routers.deps import RepoDep, SettingsDep
+from app.routers.deps import RepoDep, SettingsDep, UserDep
 from app.schemas import TripView
 
 router = APIRouter()
@@ -72,12 +72,13 @@ async def upload_receipt(
     repo: RepoDep,
     settings: SettingsDep,
     background: BackgroundTasks,
+    user: UserDep,
     x_trip_token: Annotated[str | None, Header()] = None,
 ) -> TripView:
     """사진을 읽어 결제를 만든다. 결제한 사람은 총무, 참여는 전원."""
     # 여행 읽기(Supabase 왕복)와 사진 받기는 서로 기다릴 필요가 없어 동시에 한다.
     # 인식기는 권한과 상태를 확인한 뒤에만 부른다.
-    access = asyncio.ensure_future(run_in_threadpool(resolve, repo, trip_id, x_trip_token))
+    access = asyncio.ensure_future(run_in_threadpool(resolve_access, repo, trip_id, x_trip_token, user.id if user else None))
     try:
         raw = await read_image(request)
     except AppError:
@@ -96,7 +97,7 @@ async def upload_receipt(
         background=background,
     )
     await run_in_threadpool(service.add_receipt_expense, repo, state, receipt, raw, settings.log_hmac_key)
-    return service.build_view(state, role)
+    return service.build_view(state, role, linked_member_id(state, user.id if user else None))
 
 
 async def _check_access(access: "asyncio.Future[tuple[Role, TripState]]") -> tuple[Role, TripState]:

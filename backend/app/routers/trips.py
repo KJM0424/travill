@@ -1,19 +1,21 @@
 """여행 만들기, 예시 여행, 조회, 확정과 확정 취소."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
+from app import accounts_service as accounts
 from app import service
 from app.auth import require_admin
-from app.routers.deps import AccessDep, RepoDep
+from app.routers.deps import AccessDep, RepoDep, UserDep
 from app.schemas import CreateTripRequest, CreateTripResponse, ShareTokenResponse, TripView
 
 router = APIRouter()
 
 
 @router.post("/trips", status_code=201, response_model=CreateTripResponse)
-def create_trip(body: CreateTripRequest, repo: RepoDep) -> CreateTripResponse:
-    """여행을 만들고 토큰 두 개를 한 번만 돌려준다."""
-    return service.create_trip(repo, body)
+def create_trip(body: CreateTripRequest, repo: RepoDep, user: UserDep) -> CreateTripResponse:
+    """여행을 만들고 토큰 두 개를 한 번만 돌려준다. 로그인했으면 주인으로 기록한다."""
+    owner = user.id if user is not None and repo.accounts_ready() else None
+    return service.create_trip(repo, body, owner)
 
 
 @router.post("/demo-trip", status_code=201, response_model=CreateTripResponse)
@@ -25,23 +27,27 @@ def create_demo_trip(repo: RepoDep) -> CreateTripResponse:
 @router.get("/trips/{trip_id}", response_model=TripView)
 def get_trip(access: AccessDep) -> TripView:
     """역할에 맞는 TripView."""
-    return service.build_view(access.state, access.role)
+    return service.build_view(access.state, access.role, access.my_member_id)
 
 
 @router.post("/trips/{trip_id}/finalize", response_model=TripView)
-def finalize(access: AccessDep) -> TripView:
+def finalize(access: AccessDep, background: BackgroundTasks) -> TripView:
     """정산을 확정한다."""
     require_admin(access.role)
     service.finalize(access.repo, access.state)
-    return service.build_view(access.state, access.role)
+    actor = access.user.id if access.user else None
+    background.add_task(accounts.deliver, access.repo, accounts.status_notifications(access.state, "finalized", actor))
+    return service.build_view(access.state, access.role, access.my_member_id)
 
 
 @router.post("/trips/{trip_id}/reopen", response_model=TripView)
-def reopen(access: AccessDep) -> TripView:
+def reopen(access: AccessDep, background: BackgroundTasks) -> TripView:
     """확정을 취소한다."""
     require_admin(access.role)
     service.reopen(access.repo, access.state)
-    return service.build_view(access.state, access.role)
+    actor = access.user.id if access.user else None
+    background.add_task(accounts.deliver, access.repo, accounts.status_notifications(access.state, "reopened", actor))
+    return service.build_view(access.state, access.role, access.my_member_id)
 
 
 @router.post("/trips/{trip_id}/share-token", response_model=ShareTokenResponse)
