@@ -209,7 +209,7 @@ export default function TripScreen() {
   if (!token && !session) {
     return (
       <main className="px-5 pt-16">
-        <ErrorBox message="주소에 여행 열쇠가 없어요. 받은 링크를 그대로 열거나, 이 여행이 저장된 계정으로 로그인해 주세요." />
+        <ErrorBox message="링크가 완전하지 않아요. 받은 링크를 그대로 열거나, 이 여행이 저장된 계정으로 로그인해 주세요." />
         <div className="mt-4 flex gap-4">
           <Link href="/" className="inline-flex min-h-12 items-center text-accent">
             처음으로

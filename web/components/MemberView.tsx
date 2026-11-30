@@ -345,6 +345,7 @@ function ExpenseList({
                   type="button"
                   disabled={busy === e.id}
                   onClick={() => onAction(e)}
+                  aria-label={`${e.merchant_name}에서 ${actionLabel}`}
                   className={`mt-2 min-h-11 rounded-lg border px-3 text-[14px] font-semibold disabled:text-ink-3 ${joined ? "border-line text-ink-2" : "border-accent/40 text-accent"}`}
                 >
                   {actionLabel}

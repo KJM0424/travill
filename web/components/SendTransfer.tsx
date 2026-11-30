@@ -39,7 +39,10 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
   }
 
   async function askAccount() {
-    const text = messageWithLink(`${to}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`, friendUrl);
+    // 친구 링크가 없으면(계정으로 연 화면) 링크 없이도 말이 되는 문장으로 보낸다.
+    const text = friendUrl
+      ? messageWithLink(`${to}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`, friendUrl)
+      : `${to}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. Travill 앱의 '${view.trip.name}'에서 받을 계좌를 넣어 주세요.`;
     const result = await shareOrCopy(text);
     if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
     if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
@@ -48,13 +51,19 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
   return (
     <li className="border-b border-line py-4">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[17px] font-semibold">{to}님께</p>
-        <p className="text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+        <p className="min-w-0 text-[17px] font-semibold">{to}님께</p>
+        <p className="shrink-0 text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
       </div>
       {t.sent_at ? (
         <div className="mt-3 flex min-h-12 items-center justify-between rounded-xl bg-ok-soft px-4">
           <span className="font-semibold text-ok">보냈어요</span>
-          <button type="button" disabled={busy} onClick={() => markSent(false)} className="-mr-2 min-h-11 px-2 text-[15px] text-ok underline underline-offset-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => markSent(false)}
+            aria-label={`${to}님께 보낸 송금의 표시 지우기`}
+            className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] text-ok underline underline-offset-2"
+          >
             표시 지우기
           </button>
         </div>
@@ -63,16 +72,34 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
           <Button className="mt-3 w-full" onClick={start}>
             {to}에게 {won(t.amount)} 보내기
           </Button>
-          <p className="mt-1 text-[13px] text-ink-3">누르면 계좌와 금액이 복사돼요.</p>
+          <div className="mt-1 flex items-center justify-between gap-3">
+            <p className="min-w-0 text-[13px] text-ink-3">누르면 계좌와 금액이 복사돼요.</p>
+            {/* 앱에서 돌아올 때 묻는 시트와 별개로, 언제든 보냈다고 표시할 수 있게 늘 둔다. */}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => markSent(true)}
+              aria-label={`${to}님께 보낸 송금을 보냈어요로 표시`}
+              className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] font-semibold text-accent disabled:text-ink-3"
+            >
+              보냈어요
+            </button>
+          </div>
         </>
       ) : (
         <>
           <p className="mt-2 text-[15px] text-ink-2">{to}님이 아직 받을 계좌를 넣지 않았어요.</p>
           <div className="mt-2 flex gap-2">
-            <Button variant="secondary" className="flex-1" onClick={askAccount}>
+            <Button variant="secondary" className="min-w-0 flex-1" onClick={askAccount} aria-label={`${to}님에게 계좌 알려 달라고 하기`}>
               계좌 알려 달라고 하기
             </Button>
-            <Button variant="secondary" className="shrink-0" busy={busy} onClick={() => markSent(true)}>
+            <Button
+              variant="secondary"
+              className="shrink-0"
+              busy={busy}
+              onClick={() => markSent(true)}
+              aria-label={`${to}님께 보낸 송금을 보냈어요로 표시`}
+            >
               보냈어요
             </Button>
           </div>

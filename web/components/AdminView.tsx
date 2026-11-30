@@ -96,10 +96,13 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
 
   /** 받을 계좌가 없는 사람에게 계좌를 넣어 달라고 부탁한다. */
   async function askAccount(memberId: string) {
-    const text = messageWithLink(
-      `${name.get(memberId)}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`,
-      shareToken ? tripUrl(tripId, shareToken) : null,
-    );
+    // 친구 링크가 이 기기에 없으면 링크 없이도 말이 되는 문장으로 보낸다.
+    const text = shareToken
+      ? messageWithLink(
+          `${name.get(memberId)}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. 아래 링크에서 받을 계좌를 넣어 주세요.`,
+          tripUrl(tripId, shareToken),
+        )
+      : `${name.get(memberId)}님, '${view.trip.name}' 정산에서 받을 돈이 있어요. Travill 앱의 '${view.trip.name}'에서 받을 계좌를 넣어 주세요.`;
     const result = await shareOrCopy(text);
     if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
     if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
@@ -135,7 +138,12 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
             {noAccount.map((id) => (
               <li key={id} className="flex min-h-11 items-center justify-between gap-3">
                 <span>{name.get(id)}</span>
-                <button type="button" onClick={() => askAccount(id)} className="min-h-11 px-1 font-semibold underline underline-offset-2">
+                <button
+                  type="button"
+                  onClick={() => askAccount(id)}
+                  aria-label={`${name.get(id)}에게 받을 계좌 요청 보내기`}
+                  className="min-h-11 shrink-0 px-1 font-semibold underline underline-offset-2"
+                >
                   요청 보내기
                 </button>
               </li>
@@ -196,11 +204,16 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                         type="button"
                         disabled={busy === t.id}
                         onClick={() =>
-                          act(t.id!, (api) => api.markSent(tripId, token, t.id!, !t.sent_at), t.sent_at ? "완료 표시를 지웠어요" : "완료로 표시했어요")
+                          act(t.id!, (api) => api.markSent(tripId, token, t.id!, !t.sent_at), t.sent_at ? "표시를 지웠어요" : "보냈다고 표시했어요")
+                        }
+                        aria-label={
+                          t.sent_at
+                            ? `${name.get(t.from_member_id)}의 송금 표시 지우기`
+                            : `${name.get(t.from_member_id)}의 송금을 보냈어요로 표시`
                         }
                         className="min-h-11 px-1 text-[14px] font-semibold text-accent disabled:text-ink-3"
                       >
-                        {t.sent_at ? "표시 지우기" : "완료로 표시"}
+                        {t.sent_at ? "표시 지우기" : "보냈어요로 표시"}
                       </button>
                     </div>
                     {!t.sent_at &&
@@ -210,14 +223,16 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                           <button
                             type="button"
                             onClick={() => askByMessage(t)}
+                            aria-label={`${name.get(t.from_member_id)}에게 메시지로 요청`}
                             className="min-h-11 px-2 text-[13px] text-ink-2 underline underline-offset-2"
                           >
-                            메시지로
+                            메시지로 요청
                           </button>
                           <button
                             type="button"
                             disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
                             onClick={() => remind(t.id!)}
+                            aria-label={`${name.get(t.from_member_id)}에게 재촉하기`}
                             className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
                           >
                             {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
@@ -227,9 +242,10 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                         <button
                           type="button"
                           onClick={() => askByMessage(t)}
+                          aria-label={`${name.get(t.from_member_id)}에게 메시지로 요청`}
                           className="ml-auto min-h-11 whitespace-nowrap rounded-lg border border-line px-3 text-[14px] font-semibold text-accent"
                         >
-                          카톡으로 요청
+                          메시지로 요청
                         </button>
                       ))}
                   </div>
@@ -435,7 +451,7 @@ function Members({ ctx }: { ctx: TripCtx }) {
         <ul className="mt-2 border-t border-line">
           {view.members.map((m) => (
             <li key={m.id} className="flex min-h-13 items-center justify-between gap-3 border-b border-line">
-              <span className="font-medium">
+              <span className="min-w-0 font-medium">
                 {m.name}
                 {m.id === view.trip.leader_member_id && <span className="ml-1.5 text-[13px] font-normal text-ink-3">총무</span>}
               </span>
@@ -445,6 +461,7 @@ function Members({ ctx }: { ctx: TripCtx }) {
                   <button
                     type="button"
                     onClick={() => setEditingPayout(m.id)}
+                    aria-label={hasPayout(m.payout) ? `${m.name}의 받을 계좌 고치기` : `${m.name}의 받을 계좌 넣기`}
                     className={`-mr-2 min-h-11 shrink-0 px-2 text-[14px] ${hasPayout(m.payout) ? "text-ink-2" : "font-semibold text-accent"}`}
                   >
                     {hasPayout(m.payout) ? "계좌 있음" : "계좌 넣기"}
@@ -467,8 +484,13 @@ function Members({ ctx }: { ctx: TripCtx }) {
           <ul className="mt-2 border-t border-line">
             {unlinked.map((m) => (
               <li key={m.id} className="flex min-h-13 items-center justify-between gap-3 border-b border-line">
-                <span className="font-medium">{m.name}</span>
-                <button type="button" onClick={() => setInviting(m.id)} className="-mr-2 min-h-11 px-2 text-[15px] font-semibold text-accent">
+                <span className="min-w-0 font-medium">{m.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setInviting(m.id)}
+                  aria-label={`${m.name}을 계정과 연결하기`}
+                  className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] font-semibold text-accent"
+                >
                   연결하기
                 </button>
               </li>
