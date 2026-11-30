@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, isFakeApi } from "@/lib/api";
 import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
@@ -21,13 +21,18 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    // 무료 서버가 잠들어 있으면 첫 요청이 느리므로 첫 화면에서 미리 깨운다.
+    getApi().then((api) => api.wake());
+  }, []);
+
   async function openDemo() {
     setBusy(true);
     setError(null);
     try {
       const api = await getApi();
       const res = await api.createDemoTrip();
-      saveTrip({ ...res, name: "예시 여행" });
+      saveTrip({ ...res, name: "예시 여행", demo: true });
       router.push(tripPath(res.trip_id, res.admin_token));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "예시 여행을 열지 못했어요. 잠시 뒤 다시 시도해 주세요.");

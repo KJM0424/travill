@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { findSavedTrip, savedTripsRaw, subscribeLocal } from "@/lib/local";
+import { findSavedTrip, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
+import { ApiError, getApi } from "@/lib/api";
 import { copyText, tripUrl, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
 import { BottomBar, Button, Empty, Notice, Tag } from "./ui";
@@ -175,9 +176,34 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
 
 function ShareTab({ ctx }: { ctx: TripCtx }) {
   const { view, tripId, token, toast } = ctx;
-  // 친구 토큰은 TripView에 없어 여행을 만든 브라우저에만 남아 있다.
+  // 친구 토큰은 TripView에 없어 여행을 만든 브라우저에만 남는다. 다른 기기에서는 새로 만든다.
   const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
-  const shareToken = raw ? findSavedTrip(tripId)?.share_token : undefined;
+  const saved = raw ? findSavedTrip(tripId) : undefined;
+  const shareToken = saved?.share_token;
+  const [rotating, setRotating] = useState(false);
+
+  async function rotate() {
+    if (rotating) return;
+    if (shareToken && !window.confirm("새 링크를 만들면 지금 친구들이 가진 링크는 더 이상 열리지 않아요. 새 링크를 다시 보내야 해요. 만들까요?"))
+      return;
+    setRotating(true);
+    try {
+      const api = await getApi();
+      const { share_token } = await api.rotateShareToken(tripId, token);
+      saveTrip({
+        trip_id: tripId,
+        name: saved?.name ?? view.trip.name,
+        admin_token: token,
+        share_token,
+        demo: saved?.demo ?? view.trip.is_demo,
+      });
+      toast(shareToken ? "새 친구 링크를 만들었어요. 친구들에게 다시 보내 주세요." : "친구 링크를 만들었어요");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "링크를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+    } finally {
+      setRotating(false);
+    }
+  }
   const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
@@ -200,9 +226,21 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
         링크를 받은 친구는 자기 이름을 고르고, 함께하지 않은 결제를 직접 빼요. 확정한 뒤에는 보낼 돈과 계좌를 봐요.
       </p>
       {friendUrl ? (
-        <p className="mt-4 truncate rounded-xl bg-surface px-4 py-3 text-[14px] text-ink-2">{friendUrl}</p>
+        <>
+          <p className="mt-4 truncate rounded-xl bg-surface px-4 py-3 text-[14px] text-ink-2">{friendUrl}</p>
+          <button
+            type="button"
+            disabled={rotating}
+            onClick={rotate}
+            className="-ml-1 mt-1 min-h-11 px-1 text-[14px] text-ink-3 underline underline-offset-2 disabled:opacity-60"
+          >
+            {rotating ? "만드는 중" : "링크 다시 만들기"}
+          </button>
+        </>
       ) : (
-        <Notice className="mt-4">친구 링크는 여행을 만든 브라우저에서만 볼 수 있어요. 그 기기에서 공유 탭을 열어 주세요.</Notice>
+        <Notice className="mt-4">
+          이 기기에는 친구 링크가 없어요. 새로 만들면 예전에 보낸 친구 링크는 더 이상 열리지 않아요.
+        </Notice>
       )}
 
       <section className="mt-12 border-t border-line pt-4">
@@ -216,6 +254,14 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
           총무 링크 복사
         </button>
       </section>
+
+      {!friendUrl && (
+        <BottomBar>
+          <Button className="w-full" busy={rotating} onClick={rotate}>
+            친구 링크 만들기
+          </Button>
+        </BottomBar>
+      )}
 
       {friendUrl && (
         <BottomBar>

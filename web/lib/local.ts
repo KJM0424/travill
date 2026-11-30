@@ -6,6 +6,8 @@ export interface SavedTrip {
   admin_token: string;
   share_token: string;
   saved_at: string;
+  /** 예시 여행은 가장 최근 하나만 기억한다. */
+  demo?: boolean;
 }
 
 const TRIPS_KEY = "travill.admin-trips";
@@ -61,7 +63,9 @@ export function savedTrips(raw: string = savedTripsRaw()): SavedTrip[] {
 
 /** 만든 여행을 기억한다. */
 export function saveTrip(trip: Omit<SavedTrip, "saved_at">): void {
-  const rest = savedTrips().filter((t) => t.trip_id !== trip.trip_id);
+  // 예전에 이름으로만 저장된 예시 여행도 함께 정리한다.
+  const isDemo = (t: Pick<SavedTrip, "demo" | "name">) => t.demo || t.name === "예시 여행";
+  const rest = savedTrips().filter((t) => t.trip_id !== trip.trip_id && !(isDemo(trip) && isDemo(t)));
   write(TRIPS_KEY, JSON.stringify([{ ...trip, saved_at: new Date().toISOString() }, ...rest].slice(0, 20)));
 }
 

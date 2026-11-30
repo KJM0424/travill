@@ -462,6 +462,15 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       return view(next, role);
     },
 
+    async rotateShareToken(tripId, token) {
+      const { db, trip } = await admin(tripId, token);
+      const share_token = randomToken();
+      save(db, { ...trip, share_token_hash: await sha256(share_token) });
+      return { share_token };
+    },
+
+    async wake() {},
+
     async markSent(tripId, token, transferId, sent) {
       const { db, trip, role } = await open(tripId, token);
       if (trip.status !== "finalized") fail(409, "NOT_FINALIZED", "정산을 확정한 뒤에 표시할 수 있어요.");

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, type Api, type TripView } from "@/lib/api";
 import { migrateLegacyUrl, readToken } from "@/lib/link";
 import { dateRange } from "@/lib/format";
@@ -19,8 +19,12 @@ export interface TripCtx {
   reload: () => Promise<void>;
   /** 이미 받은 TripView로 화면을 바꾼다(영수증을 한 장씩 읽을 때). */
   apply: (next: TripView) => void;
+  /** 자동 갱신을 멈춘다(시트를 열었거나 사진을 올리는 동안). 돌려받은 함수로 다시 켠다. */
+  pause: () => () => void;
   toast: (text: string, action?: ToastAction) => void;
 }
+
+const REFRESH_MS = 5_000;
 
 function subscribeHash(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -39,9 +43,34 @@ export default function TripScreen() {
   const { tripId } = useParams<{ tripId: string }>();
   // 서버 렌더에서는 주소의 프래그먼트를 모르므로 null로 두고 불러오는 중으로 보인다.
   const token = useSyncExternalStore(subscribeHash, currentToken, () => null);
-  const [view, setView] = useState<TripView | null>(null);
+  const [view, setViewState] = useState<TripView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { show, node } = useToast();
+  const viewRef = useRef<TripView | null>(null);
+  const viewJson = useRef("");
+  // 화면을 바꿀 때마다 오르는 번호. 갱신 응답이 그사이 바뀐 화면을 덮지 않게 한다.
+  const version = useRef(0);
+  // 0보다 크면 자동 갱신을 건너뛴다(요청 중, 시트 열림, 사진 올리는 중).
+  const holds = useRef(0);
+  const refreshing = useRef(false);
+
+  const setView = useCallback((next: TripView) => {
+    const json = JSON.stringify(next);
+    if (json === viewJson.current) return;
+    viewJson.current = json;
+    viewRef.current = next;
+    version.current += 1;
+    setViewState(next);
+  }, []);
+
+  const pause = useCallback(() => {
+    holds.current += 1;
+    let released = false;
+    return () => {
+      if (!released) holds.current -= 1;
+      released = true;
+    };
+  }, []);
 
   const reload = useCallback(async () => {
     try {
@@ -51,7 +80,7 @@ export default function TripScreen() {
     } catch (e) {
       setError(message(e));
     }
-  }, [tripId, token]);
+  }, [tripId, token, setView]);
 
   useEffect(() => {
     // 예전 ?k= 링크는 토큰을 프래그먼트로 옮겨 주소를 바꾼다.
@@ -66,16 +95,51 @@ export default function TripScreen() {
     getApi()
       .then((api) => api.getTrip(tripId, token))
       .then(
-        (next) => live && setView(next),
-        (e) => live && setError(message(e)),
+        (next) => {
+          if (live) setView(next);
+        },
+        (e) => {
+          if (live) setError(message(e));
+        },
       );
     return () => {
       live = false;
     };
-  }, [tripId, token]);
+  }, [tripId, token, setView]);
+
+  // 친구와 총무의 변경이 서로의 화면에 몇 초 안에 보이도록 주기적으로 다시 받아 온다.
+  useEffect(() => {
+    if (!token) return;
+    async function refresh() {
+      if (!viewRef.current || holds.current > 0 || refreshing.current || document.visibilityState !== "visible") return;
+      refreshing.current = true;
+      const started = version.current;
+      try {
+        const api = await getApi();
+        const next = await api.getTrip(tripId, token!);
+        if (holds.current === 0 && version.current === started) setView(next);
+      } catch {
+        // 조용히 넘기고 다음 차례에 다시 시도한다.
+      } finally {
+        refreshing.current = false;
+      }
+    }
+    const timer = setInterval(refresh, REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [tripId, token, setView]);
 
   const run = useCallback(
     async (fn: (api: Api) => Promise<TripView | void>) => {
+      const release = pause();
       try {
         const api = await getApi();
         const next = await fn(api);
@@ -85,9 +149,11 @@ export default function TripScreen() {
       } catch (e) {
         show(message(e));
         return false;
+      } finally {
+        release();
       }
     },
-    [tripId, token, show],
+    [tripId, token, show, pause, setView],
   );
 
   if (token === null) return <Loading label="여행을 불러오는 중이에요" />;
@@ -113,10 +179,12 @@ export default function TripScreen() {
   }
   if (!view) return <Loading label="여행을 불러오는 중이에요" />;
 
-  const apply = (next: TripView) =>
+  const apply = (next: TripView) => {
     // 동시에 올린 사진의 응답은 순서가 섞일 수 있어 결제가 줄어드는 응답은 건너뛴다.
-    setView((prev) => (prev && next.expenses.length < prev.expenses.length ? prev : next));
-  const ctx: TripCtx = { view, tripId, token, run, reload, apply, toast: show };
+    const prev = viewRef.current;
+    if (!prev || next.expenses.length >= prev.expenses.length) setView(next);
+  };
+  const ctx: TripCtx = { view, tripId, token, run, reload, apply, pause, toast: show };
   return (
     <>
       <header className="px-5 pt-3">
