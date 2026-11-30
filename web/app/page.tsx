@@ -6,7 +6,13 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, isFakeApi } from "@/lib/api";
 import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
-import { Button, ErrorBox } from "@/components/ui";
+import { BottomBar, Button, ErrorBox } from "@/components/ui";
+
+const STEPS = [
+  ["영수증 올리기", "총무가 사진을 올리면 AI가 가게, 시각, 금액을 읽어요."],
+  ["링크 공유", "일행은 링크로 들어와 자기가 빠진 결제만 표시해요."],
+  ["각자 보내기", "정산을 확정하면 누가 누구에게 얼마를 보낼지 나와요."],
+] as const;
 
 export default function Home() {
   const router = useRouter();
@@ -24,46 +30,39 @@ export default function Home() {
       saveTrip({ ...res, name: "예시 여행" });
       router.push(tripPath(res.trip_id, res.admin_token));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "예시 여행을 열지 못했어요.");
+      setError(e instanceof ApiError ? e.message : "예시 여행을 열지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       setBusy(false);
     }
   }
 
   return (
-    <main className="flex min-h-dvh flex-col pt-16">
-      <p className="text-sm font-semibold tracking-wide text-accent">Travill</p>
-      <h1 className="mt-2 text-[28px] font-bold leading-tight">
-        영수증은 AI가 읽고,
-        <br />
-        정산은 링크 하나로 함께 봐요
+    <main className="px-5 pt-14">
+      <p className="text-[15px] font-bold text-accent">Travill</p>
+      <h1 className="mt-3 text-[24px] font-bold leading-[1.4]">
+        여행에서 쓴 돈, 영수증만 올리면 누가 얼마 보낼지 정리해 드려요
       </h1>
-      <p className="mt-3 text-neutral-600">총무가 영수증을 올리면 일행이 각자 자기 몫을 확인하고 보낼 수 있어요.</p>
 
-      <div className="mt-10 flex flex-col gap-3">
-        <Link
-          href="/new"
-          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-semibold text-white"
-        >
-          새 여행 만들기
-        </Link>
-        <Button variant="secondary" busy={busy} onClick={openDemo}>
-          예시 여행으로 둘러보기
-        </Button>
-        {error && <ErrorBox message={error} />}
-      </div>
+      <ol className="mt-10 border-t border-line">
+        {STEPS.map(([title, body], i) => (
+          <li key={title} className="flex gap-4 border-b border-line py-4">
+            <span className="w-5 shrink-0 pt-px font-semibold tabular-nums text-ink-3">{i + 1}</span>
+            <div>
+              <p className="font-semibold">{title}</p>
+              <p className="mt-0.5 text-[15px] text-ink-2">{body}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
 
       {trips.length > 0 && (
-        <section className="mt-12">
-          <h2 className="text-sm font-semibold text-neutral-500">이어서 하기</h2>
-          <ul className="mt-2 divide-y divide-neutral-200 rounded-xl border border-neutral-200">
+        <section className="mt-10">
+          <h2 className="text-[15px] font-semibold text-ink-2">이어서 하기</h2>
+          <ul className="mt-2 border-t border-line">
             {trips.map((t) => (
-              <li key={t.trip_id}>
-                <Link
-                  href={tripPath(t.trip_id, t.admin_token)}
-                  className="flex min-h-14 items-center justify-between px-4 py-3"
-                >
+              <li key={t.trip_id} className="border-b border-line">
+                <Link href={tripPath(t.trip_id, t.admin_token)} className="flex min-h-14 items-center justify-between gap-3 py-3">
                   <span className="truncate font-medium">{t.name}</span>
-                  <span className="shrink-0 pl-3 text-sm text-accent">총무로 열기</span>
+                  <span className="shrink-0 text-[15px] text-accent">열기</span>
                 </Link>
               </li>
             ))}
@@ -72,10 +71,27 @@ export default function Home() {
       )}
 
       {isFakeApi && (
-        <p className="mt-auto pt-12 text-center text-xs text-neutral-400">
-          서버 없이 이 브라우저 안에서만 동작하는 체험 모드예요.
-        </p>
+        <p className="mt-10 text-[13px] text-ink-3">지금은 서버 없이 이 브라우저 안에서만 동작하는 체험 모드예요.</p>
       )}
+
+      <BottomBar>
+        {error && (
+          <div className="mb-3">
+            <ErrorBox message={error} />
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <Link
+            href="/new"
+            className="inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white active:bg-accent-press"
+          >
+            새 여행 만들기
+          </Link>
+          <Button variant="plain" busy={busy} onClick={openDemo}>
+            예시 여행으로 둘러보기
+          </Button>
+        </div>
+      </BottomBar>
     </main>
   );
 }

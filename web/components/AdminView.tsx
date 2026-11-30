@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { findSavedTrip } from "@/lib/local";
-import { tripUrl, won } from "@/lib/format";
+import { useState, useSyncExternalStore } from "react";
+import { findSavedTrip, savedTripsRaw, subscribeLocal } from "@/lib/local";
+import { copyText, tripUrl, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
-import { Button, CopyButton, Empty } from "./ui";
+import { BottomBar, Button, Empty, Notice, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
 
 const TABS = [
@@ -18,7 +18,7 @@ export default function AdminView({ ctx }: { ctx: TripCtx }) {
   const [tab, setTab] = useState<Tab>("expenses");
   return (
     <>
-      <nav role="tablist" className="sticky top-0 z-10 -mx-4 mt-4 flex border-b border-neutral-200 bg-white px-4">
+      <nav role="tablist" aria-label="총무 메뉴" className="sticky top-0 z-10 mt-4 flex border-b border-line bg-bg px-2">
         {TABS.map((t) => (
           <button
             key={t.key}
@@ -26,163 +26,211 @@ export default function AdminView({ ctx }: { ctx: TripCtx }) {
             type="button"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`min-h-12 flex-1 border-b-2 text-[15px] font-semibold ${
-              tab === t.key ? "border-accent text-accent" : "border-transparent text-neutral-500"
-            }`}
+            className={`relative min-h-12 flex-1 text-[16px] font-semibold ${tab === t.key ? "text-ink" : "text-ink-3"}`}
           >
             {t.label}
+            {tab === t.key && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-ink" />}
           </button>
         ))}
       </nav>
-      <div className="pt-5">
-        {tab === "expenses" && <ExpensesTab ctx={ctx} />}
-        {tab === "settle" && <SettleTab ctx={ctx} />}
-        {tab === "share" && <ShareTab ctx={ctx} />}
-      </div>
+      {tab === "expenses" && <ExpensesTab ctx={ctx} />}
+      {tab === "settle" && <SettleTab ctx={ctx} />}
+      {tab === "share" && <ShareTab ctx={ctx} />}
     </>
   );
 }
 
 function SettleTab({ ctx }: { ctx: TripCtx }) {
-  const { view, tripId, token, run } = ctx;
+  const { view, tripId, token, run, toast } = ctx;
   const [busy, setBusy] = useState<string | null>(null);
   const name = new Map(view.members.map((m) => [m.id, m.name]));
   const finalized = view.trip.status === "finalized";
+  const sentCount = view.transfers.filter((t) => t.sent_at).length;
 
-  async function act(key: string, fn: Parameters<TripCtx["run"]>[0]) {
+  async function act(key: string, fn: Parameters<TripCtx["run"]>[0], done?: string) {
+    if (busy) return;
     setBusy(key);
-    await run(fn);
+    const ok = await run(fn);
     setBusy(null);
+    if (ok && done) toast(done);
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      {!finalized && view.readiness_errors.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="font-semibold">아직 정산할 수 없어요</p>
-          <ul className="mt-2 list-disc pl-5">
-            {view.readiness_errors.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
+    <div className="px-5 pt-6">
+      <section aria-labelledby="transfers-title">
+        <div className="flex items-baseline justify-between">
+          <h2 id="transfers-title" className="text-[17px] font-bold">
+            보낼 돈
+          </h2>
+          {finalized && view.transfers.length > 0 && (
+            <span className="text-[15px] tabular-nums text-ink-2">
+              {view.transfers.length}건 중 {sentCount}건 완료
+            </span>
+          )}
         </div>
-      )}
-
-      <section>
-        <h2 className="text-lg font-bold">사람별 금액</h2>
-        <div className="mt-2 overflow-hidden rounded-xl border border-neutral-200">
-          <table className="w-full text-sm">
-            <thead className="bg-neutral-50 text-neutral-500">
-              <tr>
-                <th className="px-3 py-2 text-left font-medium">이름</th>
-                <th className="px-2 py-2 text-right font-medium">낸 돈</th>
-                <th className="px-2 py-2 text-right font-medium">부담</th>
-                <th className="px-3 py-2 text-right font-medium">차액</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-100">
-              {view.balances.map((b) => (
-                <tr key={b.member_id}>
-                  <td className="px-3 py-3 font-medium">{name.get(b.member_id)}</td>
-                  <td className="px-2 py-3 text-right tabular-nums">{won(b.paid)}</td>
-                  <td className="px-2 py-3 text-right tabular-nums">{won(b.owed)}</td>
-                  <td
-                    className={`px-3 py-3 text-right font-semibold tabular-nums ${
-                      b.diff > 0 ? "text-accent" : b.diff < 0 ? "text-red-700" : ""
-                    }`}
-                  >
-                    {b.diff > 0 ? "+" : ""}
-                    {won(b.diff)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="text-lg font-bold">{finalized ? "보낼 돈" : "보낼 돈 미리 보기"}</h2>
-        {view.transfers.length === 0 ? (
-          <div className="mt-2">
-            <Empty title="주고받을 돈이 없어요">결제를 넣으면 여기에 보낼 돈이 나와요.</Empty>
+        {finalized && view.transfers.length > 0 && (
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface" aria-hidden>
+            <div className="h-full bg-ok transition-all" style={{ width: `${(sentCount / view.transfers.length) * 100}%` }} />
           </div>
+        )}
+        {view.transfers.length === 0 ? (
+          <Empty title="주고받을 돈이 없어요">
+            {view.expenses.length === 0 ? "결제 내역 탭에서 결제를 넣어 주세요." : "모두 자기 몫만큼 냈어요."}
+          </Empty>
         ) : (
-          <ul className="mt-2 flex flex-col gap-2">
+          <ul className="mt-2">
             {view.transfers.map((t, i) => (
-              <li key={t.id ?? i} className="rounded-xl border border-neutral-200 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="min-w-0">
-                    <span className="font-semibold">{name.get(t.from_member_id)}</span>
-                    <span className="text-neutral-500"> → </span>
-                    <span className="font-semibold">{name.get(t.to_member_id)}</span>
+              <li key={t.id ?? i} className="flex min-h-16 items-center justify-between gap-3 border-b border-line py-3">
+                <div className="min-w-0">
+                  <p className="text-[17px] font-semibold">
+                    {name.get(t.from_member_id)} <span className="font-normal text-ink-3">→</span> {name.get(t.to_member_id)}
                   </p>
-                  <p className="shrink-0 font-bold tabular-nums">{won(t.amount)}</p>
+                  {finalized && t.id && (
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
+                      <button
+                        type="button"
+                        disabled={busy === t.id}
+                        onClick={() =>
+                          act(t.id!, (api) => api.markSent(tripId, token, t.id!, !t.sent_at), t.sent_at ? "완료 표시를 지웠어요" : "완료로 표시했어요")
+                        }
+                        className="min-h-11 px-1 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                      >
+                        {t.sent_at ? "표시 지우기" : "완료로 표시"}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {finalized && t.id && (
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span className={`text-sm ${t.sent_at ? "font-semibold text-accent" : "text-neutral-500"}`}>
-                      {t.sent_at ? "보냈어요" : "아직 안 보냈어요"}
-                    </span>
-                    <Button
-                      variant={t.sent_at ? "secondary" : "ghost"}
-                      busy={busy === t.id}
-                      onClick={() => act(t.id!, (api) => api.markSent(tripId, token, t.id!, !t.sent_at))}
-                    >
-                      {t.sent_at ? "완료 취소" : "완료로 표시"}
-                    </Button>
-                  </div>
-                )}
+                <p className="shrink-0 text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      {finalized ? (
-        <Button variant="danger" busy={busy === "reopen"} onClick={() => act("reopen", (api) => api.reopen(tripId, token))}>
-          확정 취소
-        </Button>
-      ) : (
-        <div>
-          <Button
-            className="w-full"
-            busy={busy === "finalize"}
-            disabled={view.readiness_errors.length > 0}
-            onClick={() => act("finalize", (api) => api.finalize(tripId, token))}
-          >
-            정산 확정하기
-          </Button>
-          <p className="mt-2 text-center text-xs text-neutral-500">확정하면 친구들이 보낼 돈과 계좌를 볼 수 있어요.</p>
-        </div>
+      {!finalized && view.readiness_errors.length > 0 && (
+        <Notice tone="warn" className="mt-6">
+          <p className="font-semibold">아직 확정할 수 없어요</p>
+          <ul className="mt-1 list-disc pl-5">
+            {view.readiness_errors.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </Notice>
       )}
+
+      <section aria-labelledby="balances-title" className="mt-10">
+        <h2 id="balances-title" className="text-[17px] font-bold">
+          사람별 금액
+        </h2>
+        <ul className="mt-2 border-t border-line">
+          {view.balances.map((b) => (
+            <li key={b.member_id} className="border-b border-line py-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-semibold">{name.get(b.member_id)}</span>
+                <span
+                  className={`text-[15px] font-semibold tabular-nums ${b.diff > 0 ? "text-accent" : b.diff < 0 ? "text-bad" : "text-ink-3"}`}
+                >
+                  {b.diff > 0 ? `받을 돈 ${won(b.diff)}` : b.diff < 0 ? `보낼 돈 ${won(-b.diff)}` : "주고받을 돈 없음"}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[14px] tabular-nums text-ink-3">
+                낸 돈 {won(b.paid)}, 부담할 돈 {won(b.owed)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <BottomBar>
+        {finalized ? (
+          <Button
+            variant="secondary"
+            className="w-full"
+            busy={busy === "reopen"}
+            onClick={() => {
+              if (window.confirm("확정을 취소할까요? 송금 완료 표시도 지워져요."))
+                act("reopen", (api) => api.reopen(tripId, token), "확정을 취소했어요");
+            }}
+          >
+            확정 취소
+          </Button>
+        ) : (
+          <>
+            <p className="mb-2 text-[14px] text-ink-2">아직 바꿀 수 있어요. 확정하면 친구들이 보낼 돈과 계좌를 봐요.</p>
+            <Button
+              className="w-full"
+              busy={busy === "finalize"}
+              disabled={view.readiness_errors.length > 0}
+              onClick={() => act("finalize", (api) => api.finalize(tripId, token), "정산을 확정했어요")}
+            >
+              정산 확정하기
+            </Button>
+          </>
+        )}
+      </BottomBar>
     </div>
   );
 }
 
 function ShareTab({ ctx }: { ctx: TripCtx }) {
-  const { tripId, token, toast } = ctx;
-  const saved = typeof window === "undefined" ? undefined : findSavedTrip(tripId);
+  const { view, tripId, token, toast } = ctx;
+  // 친구 토큰은 TripView에 없어 여행을 만든 브라우저에만 남아 있다.
+  const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
+  const shareToken = raw ? findSavedTrip(tripId)?.share_token : undefined;
+  const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  async function copy(text: string, done: string) {
+    toast((await copyText(text)) ? done : "복사하지 못했어요. 길게 눌러 직접 복사해 주세요.");
+  }
+
+  async function share(url: string) {
+    try {
+      await navigator.share({ title: view.trip.name, text: `${view.trip.name} 정산방이에요. 내 이름을 골라 확인해 주세요.`, url });
+    } catch {
+      // 공유 시트를 닫은 경우다.
+    }
+  }
+
   return (
-    <div className="flex flex-col gap-6">
-      <section className="rounded-xl border border-neutral-200 p-4">
-        <h2 className="text-lg font-bold">친구용 링크</h2>
-        <p className="mt-1 text-sm text-neutral-600">
-          일행에게 보내 주세요. 친구는 자기 이름을 고르고 빠진 결제를 표시할 수 있어요.
-        </p>
-        {saved?.share_token ? (
-          <CopyButton className="mt-4 w-full" variant="primary" text={tripUrl(tripId, saved.share_token)} label="친구용 링크 복사" toast={toast} />
-        ) : (
-          <p className="mt-4 rounded-lg bg-neutral-50 p-3 text-sm text-neutral-600">
-            친구용 링크는 여행을 만든 브라우저에서만 볼 수 있어요.
-          </p>
-        )}
+    <div className="px-5 pt-6">
+      <h2 className="text-[17px] font-bold">친구에게 링크 보내기</h2>
+      <p className="mt-1 text-[15px] text-ink-2">
+        링크를 받은 친구는 자기 이름을 고르고, 함께하지 않은 결제를 직접 빼요. 확정한 뒤에는 보낼 돈과 계좌를 봐요.
+      </p>
+      {friendUrl ? (
+        <p className="mt-4 truncate rounded-xl bg-surface px-4 py-3 text-[14px] text-ink-2">{friendUrl}</p>
+      ) : (
+        <Notice className="mt-4">친구 링크는 여행을 만든 브라우저에서만 볼 수 있어요. 그 기기에서 공유 탭을 열어 주세요.</Notice>
+      )}
+
+      <section className="mt-12 border-t border-line pt-4">
+        <h3 className="text-[15px] font-semibold">총무 링크</h3>
+        <p className="mt-0.5 text-[14px] text-ink-3">이 링크를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
+        <button
+          type="button"
+          onClick={() => copy(tripUrl(tripId, token), "총무 링크를 복사했어요")}
+          className="-ml-1 mt-1 min-h-11 px-1 text-[15px] font-semibold text-accent"
+        >
+          총무 링크 복사
+        </button>
       </section>
-      <section className="rounded-xl border border-neutral-200 p-4">
-        <h2 className="text-lg font-bold">총무용 링크</h2>
-        <p className="mt-1 text-sm text-red-700">이 주소를 잃어버리면 다시 들어올 수 없어요. 나만 볼 수 있는 곳에 보관해 주세요.</p>
-        <CopyButton className="mt-4 w-full" text={tripUrl(tripId, token)} label="총무용 링크 복사" toast={toast} />
-      </section>
+
+      {friendUrl && (
+        <BottomBar>
+          <div className="flex gap-2">
+            <Button className="flex-1" onClick={() => copy(friendUrl, "친구 링크를 복사했어요")}>
+              친구 링크 복사
+            </Button>
+            {canShare && (
+              <Button variant="secondary" className="shrink-0" onClick={() => share(friendUrl)}>
+                공유하기
+              </Button>
+            )}
+          </div>
+        </BottomBar>
+      )}
     </div>
   );
 }

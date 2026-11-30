@@ -1,5 +1,14 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
+
+// Pretendard (SIL OFL 1.1, app/fonts/Pretendard-LICENSE.txt)
+const pretendard = localFont({
+  src: "./fonts/PretendardVariable.woff2",
+  weight: "45 920",
+  display: "swap",
+  variable: "--font-pretendard",
+});
 
 export const metadata: Metadata = {
   title: "Travill",
@@ -12,14 +21,15 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ko" className="h-full antialiased">
-      <body className="min-h-full bg-background text-foreground">
-        <div className="mx-auto min-h-full w-full max-w-md px-4 pb-16">{children}</div>
+    <html lang="ko" className={`${pretendard.variable} antialiased`}>
+      <body>
+        <div className="mx-auto min-h-dvh w-full max-w-[520px] bg-bg sm:border-x sm:border-line">{children}</div>
       </body>
     </html>
   );
