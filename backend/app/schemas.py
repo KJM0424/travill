@@ -27,6 +27,7 @@ class CreateTripRequest(_Request):
     leader: str
     payout: PayoutIn | None = None
     me: str | None = None
+    member_users: dict[str, str] | None = None
 
 
 class CreateTripResponse(BaseModel):
@@ -239,3 +240,14 @@ class NotificationOut(BaseModel):
 
 
 MemberOut.model_rebuild()
+
+
+class FriendOut(BaseModel):
+    user_id: str
+    display_name: str
+    email_hint: str
+    has_payout: bool
+
+
+class FriendRequest(_Request):
+    email: str

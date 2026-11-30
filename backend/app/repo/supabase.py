@@ -72,6 +72,8 @@ class SupabaseRepo:
         self._accounts_ready: bool | None = None
         self._not_ready_at = 0.0
         self._payout_ready: bool | None = None
+        self._friends_ready: bool | None = None
+        self._friends_not_ready_at = 0.0
         self._payout_not_ready_at = 0.0
 
     def _call(
@@ -199,6 +201,53 @@ class SupabaseRepo:
         if not self.accounts_ready() or not self.member_payout_ready():
             raise AccountsNotReady()
         self._call("PATCH", "/profiles", params={"user_id": f"eq.{user_id}"}, json={"payout": payout})
+
+    def friends_ready(self) -> bool:
+        """friends 테이블이 있는지 한 번 보고 기억한다(없으면 60초 뒤 다시 본다)."""
+        if self._friends_ready is False and time.monotonic() - self._friends_not_ready_at > NOT_READY_RECHECK_S:
+            self._friends_ready = None
+        if self._friends_ready is not None:
+            return self._friends_ready
+        try:
+            self._call("GET", "/friends", params={"select": "user_id", "limit": "1"}, prefer="")
+        except RepoError as exc:
+            if exc.status_code not in (400, 404):
+                raise
+            self._friends_ready, self._friends_not_ready_at = False, time.monotonic()
+            return False
+        self._friends_ready = True
+        return True
+
+    def friend_ids(self, user_id: str) -> list[str]:
+        """내 친구의 계정 id. 006이 없으면 빈 목록."""
+        if not self.friends_ready():
+            return []
+        rows = self._call(
+            "GET", "/friends", params={"user_id": f"eq.{user_id}", "select": "friend_user_id"}, prefer=""
+        )
+        return sorted(r["friend_user_id"] for r in rows)
+
+    def add_friend(self, user_id: str, friend_user_id: str) -> None:
+        """양쪽 행을 한 번에 넣는다. 이미 있으면 그대로 둔다."""
+        if not self.friends_ready():
+            raise AccountsNotReady()
+        self._call(
+            "POST",
+            "/friends",
+            json=[
+                {"user_id": user_id, "friend_user_id": friend_user_id},
+                {"user_id": friend_user_id, "friend_user_id": user_id},
+            ],
+            prefer="resolution=ignore-duplicates,return=minimal",
+        )
+
+    def remove_friend(self, user_id: str, friend_user_id: str) -> None:
+        """양쪽 행을 한 번에 지운다."""
+        if not self.friends_ready():
+            raise AccountsNotReady()
+        pair = f"and(user_id.eq.{user_id},friend_user_id.eq.{friend_user_id})"
+        back = f"and(user_id.eq.{friend_user_id},friend_user_id.eq.{user_id})"
+        self._call("DELETE", "/friends", params={"or": f"({pair},{back})"})
 
     def _mark_not_ready(self) -> None:
         self._accounts_ready, self._not_ready_at = False, time.monotonic()
@@ -354,7 +403,10 @@ class SupabaseRepo:
         rows = self._call(
             "GET",
             "/profiles",
-            params={"user_id": f"in.({','.join(user_ids)})", "select": "user_id,email,display_name"},
+            params={
+                "user_id": f"in.({','.join(user_ids)})",
+                "select": "user_id,email,display_name" + (",payout" if self.member_payout_ready() else ""),
+            },
             prefer="",
         )
         return [Profile(**r) for r in rows]

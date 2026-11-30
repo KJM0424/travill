@@ -119,6 +119,16 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 - **updated_at**: payout을 저장할 때 jsonb 안에 `updated_at`(UTC ISO)을 넣는다. `members[].payout.updated_at`과 `transfers[].pay.updated_at`으로 그대로 내보낸다(예전 값에 없으면 `null`). 화면이 "계좌가 바뀜"을 보여 주는 데 쓴다.
 - DB: `members.payout jsonb null`, `profiles.payout jsonb null`. 기존 `trips.payout`은 총무 일행의 payout으로 옮긴다(여러 번 실행해도 같다). 004를 실행하지 않은 DB에서는 지금처럼 총무 계좌만 동작하고, 사람별 계좌 저장과 기본 계좌 저장만 503 `ACCOUNTS_NOT_READY`다(조회는 열이 없다는 오류를 받으면 한 단계 앞의 조회로 물러난다).
 
+## 5-2. 친구와 여행 만들기의 계정 묶기 (`supabase/006_friends.sql`)
+
+- 친구는 요청·수락 없이, 이메일로 찾아 등록하면 서로 친구가 된다. 함께 갔던 사람(`GET /api/me/contacts`)은 그대로 따로 둔다.
+- `GET /api/me/friends` (Bearer) → `[{"user_id","display_name","email_hint","has_payout"}]` 이름순.
+- `POST /api/me/friends` `{"email"}` → 201 위 목록. 없는 계정 404 `USER_NOT_FOUND`("가입한 계정이 없어요. 가입한 이메일인지 확인해 주세요"), 자기 자신 409 `SELF_FRIEND`, 이미 친구면 200으로 목록만(알림 없음). 상대에게 알림 `friend_added`("{이름}님이 친구로 등록했어요", `trip_id` 없음). IP당 분당 10회(429 `RATE_LIMITED`).
+- `DELETE /api/me/friends/{user_id}` → 200 목록(양쪽에서 지운다).
+- `POST /api/trips`의 선택 필드 `member_users`: `{"일행 이름": "user_id"}`. Bearer가 있을 때만 쓴다. user_id는 내 친구이거나 함께 갔던 사람이어야 하고, 이름이 `members`에 없거나, 같은 user_id가 두 번이거나, 만든 사람 자신이거나 만든 사람의 일행(`me`, 없으면 총무) 이름이면 422 `INVALID_REQUEST`("입력을 확인해 주세요."). 만들 때 그 일행을 그 계정에 묶고, 일행의 계좌가 비어 있으면 계정의 기본 받을 계좌를 복사하고, `invited` 알림을 만든다. `me`와 함께 쓸 수 있다.
+- `GET /api/me`의 `user.payout`(5-1장)을 그대로 쓴다.
+- DB: `friends(user_id uuid, friend_user_id uuid, created_at, pk(둘 다))`, RLS 켜고 정책 없음, 알림 kind 제약에 `friend_added` 추가(여러 번 실행해도 같다). 006을 실행하지 않은 DB에서는 친구 기능만 503 `ACCOUNTS_NOT_READY`이고, `member_users`는 함께 갔던 사람만으로 검사한다.
+
 ## 6. 화면
 
 - 머리말 오른쪽: 로그인 전 `로그인`, 후에는 이름과 알림 개수.

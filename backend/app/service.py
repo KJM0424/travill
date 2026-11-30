@@ -74,7 +74,12 @@ def _new_id() -> str:
 # ---------- 여행 만들기 ----------
 
 
-def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | None = None) -> CreateTripResponse:
+def create_trip(
+    repo: TripRepo,
+    req: CreateTripRequest,
+    owner_user_id: str | None = None,
+    allowed_users: set[str] | None = None,
+) -> CreateTripResponse:
     """요청을 core 규칙으로 검증하고 여행을 만든다. 토큰 원문은 이 응답으로만 나간다."""
     name = req.name.strip()
     if not name:
@@ -103,12 +108,14 @@ def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | Non
         linked = req.me.strip()
         if linked not in trip.members:
             raise _invalid()
+    member_users = _check_member_users(req, trip, owner_user_id, linked, allowed_users)
     member_payouts = {trip.leader: payout} if payout else {}
-    if owner_user_id and not member_payouts.get(linked):
-        # 만든 계정의 기본 받을 계좌를 그 계정에 묶인 일행에 복사한다.
-        default = repo.profile_payout(owner_user_id)
-        if default:
-            member_payouts[linked] = default
+    # 계정에 묶는 일행마다, 일행의 계좌가 비어 있으면 계정의 기본 받을 계좌를 복사한다.
+    for name, user_id in {**member_users, **({linked: owner_user_id} if owner_user_id else {})}.items():
+        if not member_payouts.get(name):
+            default = repo.profile_payout(user_id)
+            if default:
+                member_payouts[name] = stamp_payout(default)
     return _insert_trip(
         repo,
         trip,
@@ -117,7 +124,26 @@ def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | Non
         owner_user_id=owner_user_id,
         linked_name=linked,
         member_payouts=member_payouts,
+        member_users=member_users,
     )
+
+
+def _check_member_users(
+    req: CreateTripRequest, trip: Trip, owner_user_id: str | None, linked: str, allowed: set[str] | None
+) -> dict[str, str]:
+    """member_users {일행 이름: user_id}. 로그인했을 때만 쓰고, 친구나 함께 갔던 사람만 받는다."""
+    if not owner_user_id or not req.member_users:
+        return {}
+    cleaned = {name.strip(): user_id for name, user_id in req.member_users.items()}
+    user_ids = list(cleaned.values())
+    if (
+        len(cleaned) != len(req.member_users)
+        or any(name not in trip.members or name == linked for name in cleaned)
+        or len(set(user_ids)) != len(user_ids)
+        or any(u == owner_user_id or u not in (allowed or set()) for u in user_ids)
+    ):
+        raise _invalid()
+    return cleaned
 
 
 def create_demo_trip(repo: TripRepo) -> CreateTripResponse:
@@ -157,6 +183,7 @@ def _insert_trip(
     owner_user_id: str | None = None,
     linked_name: str | None = None,
     member_payouts: dict[str, dict[str, Any]] | None = None,
+    member_users: dict[str, str] | None = None,
 ) -> CreateTripResponse:
     trip_id = _new_id()
     # trip.payout은 늘 총무 일행의 payout과 같다.
@@ -166,6 +193,8 @@ def _insert_trip(
     if owner_user_id:
         # 주인으로 기록하고 만든 사람의 일행(없으면 총무 일행)을 그 계정에 묶는다.
         members[trip.members.index(linked_name or trip.leader)].user_id = owner_user_id
+    for name, user_id in (member_users or {}).items():
+        members[trip.members.index(name)].user_id = user_id
     admin_token, share_token = new_token(), new_token()
     repo.create_trip(
         TripRow(
