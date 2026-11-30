@@ -95,9 +95,22 @@ export default function MyHome({ me, failed, onRetry }: { me: Me | null; failed:
     );
   }
 
+  // 계정의 기본 받을 계좌가 없으면(서버가 아직 주지 않는 undefined는 제외) 맨 위 할 일로 둔다.
+  const needsPayout = me.user.payout === null;
+
   if (me.trips.length === 0) {
     return (
       <>
+        {needsPayout && (
+          <section className="mt-8" aria-labelledby="todo-title">
+            <h2 id="todo-title" className="text-[17px] font-bold">
+              지금 할 일
+            </h2>
+            <ul className="mt-2 border-t border-line">
+              <PayoutTodo />
+            </ul>
+          </section>
+        )}
         <FirstTrip />
         <Notifications unread={me.unread} />
       </>
@@ -109,12 +122,13 @@ export default function MyHome({ me, failed, onRetry }: { me: Me | null; failed:
   const past = me.trips.filter(isDone);
   return (
     <>
-      {tasks.length > 0 && (
+      {(tasks.length > 0 || needsPayout) && (
         <section className="mt-8" aria-labelledby="todo-title">
           <h2 id="todo-title" className="text-[17px] font-bold">
             지금 할 일
           </h2>
           <ul className="mt-2 border-t border-line">
+            {needsPayout && <PayoutTodo />}
             {tasks.map(({ trip, title, detail }) => (
               <li key={trip.trip_id} className="border-b border-line">
                 <Link
@@ -156,6 +170,20 @@ export default function MyHome({ me, failed, onRetry }: { me: Me | null; failed:
 
       <Notifications unread={me.unread} />
     </>
+  );
+}
+
+function PayoutTodo() {
+  return (
+    <li className="border-b border-line">
+      <Link href="/me" className="flex min-h-16 items-center justify-between gap-3 py-3 active:bg-surface">
+        <div className="min-w-0">
+          <p className="font-semibold">받을 계좌를 등록해 두세요</p>
+          <p className="mt-0.5 truncate text-[14px] text-ink-3">한 번 넣어 두면 여행마다 다시 넣지 않아요</p>
+        </div>
+        <span className="shrink-0 text-[15px] font-semibold text-accent">바로 가기</span>
+      </Link>
+    </li>
   );
 }
 
@@ -261,13 +289,9 @@ function Notifications({ unread }: { unread: number }) {
           );
           return (
             <li key={n.id} className="border-b border-line">
-              {n.trip_id ? (
-                <Link href={tripHref(n.trip_id)} className="flex gap-3 py-3 active:bg-surface">
-                  {body}
-                </Link>
-              ) : (
-                <div className="flex gap-3 py-3">{body}</div>
-              )}
+              <Link href={n.trip_id ? tripHref(n.trip_id) : "/me"} className="flex gap-3 py-3 active:bg-surface">
+                {body}
+              </Link>
             </li>
           );
         })}

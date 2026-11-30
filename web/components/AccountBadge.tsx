@@ -16,7 +16,7 @@ export default function AccountBadge() {
   const unread = me?.unread ?? 0;
   return (
     <Link
-      href="/#notifications"
+      href="/me"
       className="-mr-2 inline-flex min-h-11 items-center gap-1.5 px-2 text-[15px] text-ink-2"
       aria-label={unread ? `${session.user.display_name}, 안 읽은 알림 ${unread}개` : session.user.display_name}
     >
