@@ -1,4 +1,5 @@
 import type { Category } from "./api";
+import { tripPath } from "./link";
 
 export const CATEGORY_LABEL: Record<Category, string> = {
   food: "식사",
@@ -30,7 +31,7 @@ export function timeLabel(paidAt: string | null, timeKnown: boolean): string {
 
 /** 공유용 전체 주소. */
 export function tripUrl(tripId: string, token: string): string {
-  return `${window.location.origin}/t/${encodeURIComponent(tripId)}?k=${encodeURIComponent(token)}`;
+  return `${window.location.origin}${tripPath(tripId, token)}`;
 }
 
 /** 글자를 클립보드에 넣는다. 성공하면 true. */

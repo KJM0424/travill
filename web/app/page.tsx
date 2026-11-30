@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, isFakeApi } from "@/lib/api";
+import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
 import { Button, ErrorBox } from "@/components/ui";
 
@@ -21,7 +22,7 @@ export default function Home() {
       const api = await getApi();
       const res = await api.createDemoTrip();
       saveTrip({ ...res, name: "예시 여행" });
-      router.push(`/t/${res.trip_id}?k=${encodeURIComponent(res.admin_token)}`);
+      router.push(tripPath(res.trip_id, res.admin_token));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "예시 여행을 열지 못했어요.");
       setBusy(false);
@@ -58,7 +59,7 @@ export default function Home() {
             {trips.map((t) => (
               <li key={t.trip_id}>
                 <Link
-                  href={`/t/${t.trip_id}?k=${encodeURIComponent(t.admin_token)}`}
+                  href={tripPath(t.trip_id, t.admin_token)}
                   className="flex min-h-14 items-center justify-between px-4 py-3"
                 >
                   <span className="truncate font-medium">{t.name}</span>

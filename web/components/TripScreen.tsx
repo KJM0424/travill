@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, type Api, type TripView } from "@/lib/api";
+import { migrateLegacyUrl, readToken } from "@/lib/link";
 import { ErrorBox, Loading, useToast } from "./ui";
 import AdminView from "./AdminView";
 import MemberView from "./MemberView";
@@ -18,13 +19,23 @@ export interface TripCtx {
   toast: (text: string) => void;
 }
 
+function subscribeHash(onChange: () => void): () => void {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function currentToken(): string {
+  return readToken(window.location.search, window.location.hash);
+}
+
 function message(e: unknown): string {
   return e instanceof ApiError ? e.message : "문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.";
 }
 
 export default function TripScreen() {
   const { tripId } = useParams<{ tripId: string }>();
-  const token = useSearchParams().get("k") ?? "";
+  // 서버 렌더에서는 주소의 프래그먼트를 모르므로 null로 두고 불러오는 중으로 보인다.
+  const token = useSyncExternalStore(subscribeHash, currentToken, () => null);
   const [view, setView] = useState<TripView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { show, node } = useToast();
@@ -32,7 +43,7 @@ export default function TripScreen() {
   const reload = useCallback(async () => {
     try {
       const api = await getApi();
-      setView(await api.getTrip(tripId, token));
+      setView(await api.getTrip(tripId, token ?? ""));
       setError(null);
     } catch (e) {
       setError(message(e));
@@ -40,6 +51,14 @@ export default function TripScreen() {
   }, [tripId, token]);
 
   useEffect(() => {
+    // 예전 ?k= 링크는 토큰을 프래그먼트로 옮겨 주소를 바꾼다.
+    const { pathname, search, hash } = window.location;
+    const next = migrateLegacyUrl(pathname, search, hash);
+    if (next) window.history.replaceState(window.history.state, "", next);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
     let live = true;
     getApi()
       .then((api) => api.getTrip(tripId, token))
@@ -58,7 +77,7 @@ export default function TripScreen() {
         const api = await getApi();
         const next = await fn(api);
         if (next) setView(next);
-        else setView(await api.getTrip(tripId, token));
+        else setView(await api.getTrip(tripId, token ?? ""));
         return true;
       } catch (e) {
         show(message(e));
@@ -68,6 +87,7 @@ export default function TripScreen() {
     [tripId, token, show],
   );
 
+  if (token === null) return <Loading label="여행을 불러오는 중이에요" />;
   if (!token) {
     return (
       <main className="pt-16">
