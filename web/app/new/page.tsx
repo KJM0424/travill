@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import Link from "next/link";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { ApiError, getApi } from "@/lib/api";
 import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
@@ -69,6 +70,49 @@ export default function NewTrip() {
     setMembers(members.filter((m) => m !== n));
     if (leader === n) setLeader("");
     if (meName === n) setMeName(null);
+    if (picked[n]) {
+      const next = { ...picked };
+      delete next[n];
+      setPicked(next);
+    }
+  }
+
+  // 친구와 함께 갔던 사람(로그인했을 때). 고르면 그 이름으로 일행에 들어가고 만들 때 그 계정에 묶인다.
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const sessionId = session?.user.id ?? "";
+  useEffect(() => {
+    if (!sessionId) return;
+    let live = true;
+    (async () => {
+      const api = await getApi();
+      const [friends, contacts] = await Promise.all([api.friends().catch(() => []), api.contacts().catch(() => [])]);
+      const seen = new Set<string>();
+      const list: Candidate[] = [];
+      for (const c of [...friends, ...contacts]) {
+        if (seen.has(c.user_id)) continue;
+        seen.add(c.user_id);
+        list.push({ user_id: c.user_id, display_name: c.display_name, email_hint: c.email_hint });
+      }
+      if (live) setCandidates(list);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [sessionId]);
+
+  function togglePick(c: Candidate) {
+    const current = Object.entries(picked).find(([, id]) => id === c.user_id)?.[0];
+    if (current) return removeMember(current);
+    if (members.length >= 12) return setErrors({ member: "함께한 사람은 12명까지예요." });
+    let n = c.display_name.trim();
+    // 이름이 겹치면 이메일 앞부분을 붙여 구분한다.
+    if (members.includes(n)) n = `${n}(${c.email_hint.split("@")[0].replace(/\*+$/, "")})`;
+    if (members.includes(n)) return setErrors({ member: "같은 이름이 이미 있어요. 성이나 별명을 붙여 주세요." });
+    setErrors({});
+    setMembers([...members, n]);
+    setPicked({ ...picked, [n]: c.user_id });
+    if (!leader) setLeader(n);
   }
 
   function prefillMe() {
@@ -123,6 +167,9 @@ export default function NewTrip() {
         members,
         leader,
         ...(meName && members.includes(meName) ? { me: meName } : {}),
+        ...(session && Object.keys(picked).some((n) => members.includes(n))
+          ? { member_users: Object.fromEntries(Object.entries(picked).filter(([n]) => members.includes(n))) }
+          : {}),
         payout: hasPayout
           ? {
               bank: bank.trim() || null,
@@ -196,6 +243,29 @@ export default function NewTrip() {
 
         {step === 1 && (
           <>
+            {session && (
+              <section aria-labelledby="pick-friends">
+                <h2 id="pick-friends" className="mb-1.5 text-[14px] font-semibold text-ink-2">
+                  친구에서 고르기
+                </h2>
+                {candidates === null ? null : candidates.length === 0 ? (
+                  <p className="text-[14px] text-ink-3">
+                    친구를 등록하면 여기서 바로 고를 수 있어요.{" "}
+                    <Link href="/me" className="inline-flex min-h-11 items-center font-semibold text-accent">
+                      친구 등록하기
+                    </Link>
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {candidates.map((c) => (
+                      <Chip key={c.user_id} selected={Object.values(picked).includes(c.user_id)} onClick={() => togglePick(c)}>
+                        {c.display_name}
+                      </Chip>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
             <Field
               label="이름"
               hint={
@@ -234,6 +304,7 @@ export default function NewTrip() {
                     <span className="font-medium">
                       {m}
                       {m === meName && <MeTag />}
+                      {picked[m] && <FriendTag />}
                     </span>
                     <button type="button" onClick={() => removeMember(m)} aria-label={`${m} 빼기`} className="-mr-2 min-h-11 px-2 text-[15px] text-ink-3">
                       빼기
@@ -320,4 +391,14 @@ export default function NewTrip() {
 
 function MeTag() {
   return <span className="ml-1.5 rounded bg-accent-soft px-1.5 py-px text-[12px] font-semibold text-accent">나</span>;
+}
+
+interface Candidate {
+  user_id: string;
+  display_name: string;
+  email_hint: string;
+}
+
+function FriendTag() {
+  return <span className="ml-1.5 rounded bg-ok-soft px-1.5 py-px text-[12px] font-semibold text-ok">친구</span>;
 }
