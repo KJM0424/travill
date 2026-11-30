@@ -177,7 +177,32 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                       "받는 분께 계좌를 물어봐 주세요."
                     )}
                   </p>
-                  {touch && t.pay_links?.toss && !t.sent_at && (
+                  {t.pay_links?.toss_me && !t.sent_at && (
+                    <>
+                      <a
+                        href={t.pay_links.toss_me}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white active:bg-accent-press"
+                      >
+                        토스로 보내기
+                      </a>
+                      <div className="mt-1 flex items-center justify-between gap-3">
+                        <p className="text-[14px] text-ink-2">
+                          보낼 금액 <span className="font-semibold tabular-nums text-ink">{won(t.amount)}</span>
+                        </p>
+                        <CopyButton
+                          variant="plain"
+                          className="min-h-11 px-2 text-[14px]"
+                          text={String(t.amount)}
+                          label="금액 복사"
+                          done="금액을 복사했어요. 토스에 붙여 넣어 주세요."
+                          toast={toast}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {!t.pay_links?.toss_me && touch && t.pay_links?.toss && !t.sent_at && (
                     <>
                       <a
                         href={t.pay_links.toss}
@@ -207,7 +232,7 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                       </div>
                     ) : (
                       <Button
-                        variant={touch && t.pay_links?.toss ? "secondary" : "primary"}
+                        variant={t.pay_links?.toss_me || (touch && t.pay_links?.toss) ? "secondary" : "primary"}
                         className="mt-2 w-full"
                         busy={busy === t.id}
                         onClick={() => markSent(t.id!, true)}

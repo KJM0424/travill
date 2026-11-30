@@ -2,10 +2,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { findSavedTrip, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
-import { ApiError, getApi, type Contact, type InviteTarget } from "@/lib/api";
+import { ApiError, getApi, type Contact, type InviteTarget, type Payout } from "@/lib/api";
 import { useSession } from "@/lib/account";
 import { copyText, tripUrl, won } from "@/lib/format";
 import { canShare, messageWithLink, shareOrCopy } from "@/lib/share";
+import { cleanTossId } from "@/lib/toss";
 import type { TripCtx } from "./TripScreen";
 import { BottomBar, Button, Empty, Field, inputClass, Notice, Sheet, Skeleton, Tag } from "./ui";
 import ExpensesTab from "./ExpensesTab";
@@ -69,10 +70,13 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
 
   /** 계정이 없는 친구에게는 메시지로 송금을 부탁한다(공유 시트, 없으면 복사). */
   async function askByMessage(t: (typeof view.transfers)[number]) {
-    const text = messageWithLink(
-      `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`,
-      shareToken ? tripUrl(tripId, shareToken) : null,
-    );
+    const ask = `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`;
+    const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
+    // 카카오톡에서는 https 주소만 눌리므로 토스 주소를 먼저 둔다.
+    const tossMe = t.pay_links?.toss_me;
+    const text = tossMe
+      ? [ask, `토스로 보내기: ${tossMe}`, ...(friendUrl ? [`내역 보기: ${friendUrl}`] : [])].join("\n")
+      : messageWithLink(ask, friendUrl);
     const result = await shareOrCopy(text);
     if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
     if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
@@ -321,6 +325,8 @@ function ShareTab({ ctx }: { ctx: TripCtx }) {
         </>
       )}
 
+      <PayoutSection ctx={ctx} />
+
       <Members ctx={ctx} />
 
       {token && (
@@ -499,6 +505,129 @@ function InviteSheet({
           )}
         </section>
       )}
+    </Sheet>
+  );
+}
+
+/** 받을 계좌(총무): 보고 고친다. 토스 아이디가 있으면 친구 메시지에 토스 주소가 붙는다. */
+function PayoutSection({ ctx }: { ctx: TripCtx }) {
+  const payout = ctx.view.trip.payout;
+  const [editing, setEditing] = useState(false);
+  const rows: [string, string | null | undefined][] = [
+    ["은행", payout?.bank],
+    ["계좌번호", payout?.account_number],
+    ["예금주", payout?.account_holder],
+    ["토스 아이디", payout?.toss_id ? `@${payout.toss_id}` : null],
+  ];
+  return (
+    <section className="mt-10" aria-labelledby="payout-title">
+      <div className="flex items-center justify-between">
+        <h2 id="payout-title" className="text-[17px] font-bold">
+          받을 계좌
+        </h2>
+        <button type="button" onClick={() => setEditing(true)} className="-mr-2 min-h-11 px-2 text-[15px] font-semibold text-accent">
+          고치기
+        </button>
+      </div>
+      <dl className="mt-1 border-t border-line">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex min-h-11 items-center justify-between gap-3 border-b border-line">
+            <dt className="text-[15px] text-ink-3">{label}</dt>
+            <dd className={`truncate text-[15px] tabular-nums ${value ? "" : "text-ink-3"}`}>{value || "없음"}</dd>
+          </div>
+        ))}
+      </dl>
+      {!payout?.toss_id && (
+        <p className="mt-2 text-[14px] text-ink-2">
+          토스 아이디를 넣으면 친구가 바로 토스로 보낼 수 있어요.{" "}
+          <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center font-semibold text-accent">
+            넣기
+          </button>
+        </p>
+      )}
+      {editing && <PayoutSheet ctx={ctx} onClose={() => setEditing(false)} />}
+    </section>
+  );
+}
+
+function PayoutSheet({ ctx, onClose }: { ctx: TripCtx; onClose: () => void }) {
+  const { view, tripId, token, run, toast, pause } = ctx;
+  const p = view.trip.payout;
+  const [bank, setBank] = useState(p?.bank ?? "");
+  const [account, setAccount] = useState(p?.account_number ?? "");
+  const [holder, setHolder] = useState(p?.account_holder ?? "");
+  const [tossId, setTossId] = useState(p?.toss_id ?? "");
+  const [errors, setErrors] = useState<{ account?: string; toss?: string }>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => pause(), [pause]);
+
+  async function save() {
+    if (busy) return;
+    const found: typeof errors = {};
+    if (account.trim() && !/^\d{8,16}$/.test(account.replace(/[\s-]/g, ""))) found.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
+    const toss = cleanTossId(tossId);
+    if (toss === null) found.toss = "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.";
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    setBusy(true);
+    const payout: Payout = {
+      bank: bank.trim() || null,
+      account_number: account.trim() || null,
+      account_holder: holder.trim() || null,
+      toss_id: toss || null,
+    };
+    const ok = await run((api) => api.updatePayout(tripId, token, payout));
+    setBusy(false);
+    if (ok) {
+      toast("받을 계좌를 저장했어요");
+      onClose();
+    }
+  }
+
+  return (
+    <Sheet
+      title="받을 계좌 고치기"
+      onClose={onClose}
+      footer={
+        <Button className="w-full" busy={busy} onClick={save}>
+          저장
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-5 pt-2">
+        <Field label="은행">
+          <input className={inputClass} value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
+        </Field>
+        <Field label="계좌번호" error={errors.account}>
+          <input
+            className={inputClass}
+            inputMode="numeric"
+            value={account}
+            aria-invalid={Boolean(errors.account)}
+            onChange={(e) => setAccount(e.target.value)}
+            placeholder="숫자와 -"
+          />
+        </Field>
+        <Field label="예금주">
+          <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
+        </Field>
+        <Field
+          label="토스 아이디 (선택)"
+          hint="토스 앱의 내 토스아이디예요. 넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요."
+          error={errors.toss}
+        >
+          <input
+            className={inputClass}
+            value={tossId}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-invalid={Boolean(errors.toss)}
+            onChange={(e) => setTossId(e.target.value)}
+            placeholder="@아이디 또는 toss.me/아이디"
+          />
+        </Field>
+      </div>
     </Sheet>
   );
 }
