@@ -206,13 +206,10 @@ function FirstTrip() {
 function Notifications({ unread }: { unread: number }) {
   const [notes, setNotes] = useState<AppNotification[] | null>(null);
   const [all, setAll] = useState(false);
-  const lastUnread = useRef(-1);
   // 방금 우리가 읽음으로 바꿔 개수가 0이 된 것이면 목록을 다시 받지 않는다(굵은 표시를 이번에는 남긴다).
   const justRead = useRef(false);
 
   useEffect(() => {
-    if (lastUnread.current === unread) return;
-    lastUnread.current = unread;
     if (justRead.current && unread === 0) {
       justRead.current = false;
       return;
