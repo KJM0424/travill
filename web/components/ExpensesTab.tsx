@@ -4,21 +4,26 @@ import { useRef, useState } from "react";
 import { ApiError, getApi, type Category, type Expense } from "@/lib/api";
 import { CATEGORY_LABEL, dayLabel, timeLabel, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
-import { Button, Chip, Empty, ErrorBox, Field, inputClass } from "./ui";
+import { BottomBar, Button, Chip, Empty, Field, inputClass, Notice, Sheet, Spinner, Tag } from "./ui";
 
 const UPLOAD_CONCURRENCY = 3;
 
 interface UploadItem {
   key: number;
   name: string;
-  status: "waiting" | "uploading" | "done" | "failed";
+  status: "waiting" | "reading" | "done" | "failed";
   message?: string;
 }
 
+type Editing = { mode: "add" } | { mode: "edit"; id: string } | null;
+
 export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
-  const { view } = ctx;
-  const [adding, setAdding] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const { view, tripId, token, reload, apply } = ctx;
+  const [editing, setEditing] = useState<Editing>(null);
+  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const seq = useRef(0);
   const finalized = view.trip.status === "finalized";
   const duplicateIds = new Set(view.duplicates.flat());
 
@@ -28,110 +33,42 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
     groups.set(day, [...(groups.get(day) ?? []), e]);
   }
   const total = view.expenses.filter((e) => !e.excluded).reduce((s, e) => s + e.amount, 0);
-
-  return (
-    <div className="flex flex-col gap-5">
-      {finalized ? (
-        <p className="rounded-xl bg-neutral-50 p-4 text-sm text-neutral-600">
-          정산을 확정해서 결제를 바꿀 수 없어요. 바꾸려면 정산 탭에서 확정을 취소해 주세요.
-        </p>
-      ) : (
-        <>
-          <Uploader ctx={ctx} />
-          {adding ? (
-            <ExpenseEditor ctx={ctx} onDone={() => setAdding(false)} />
-          ) : (
-            <Button variant="secondary" onClick={() => setAdding(true)}>
-              직접 추가하기
-            </Button>
-          )}
-        </>
-      )}
-
-      {view.duplicates.length > 0 && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          같은 금액이 10분 안에 두 번 있어요. 중복이면 하나를 제외해 주세요.
-        </p>
-      )}
-
-      <section>
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-lg font-bold">결제 {view.expenses.length}건</h2>
-          <p className="text-sm text-neutral-500">합계 {won(total)}</p>
-        </div>
-        {view.expenses.length === 0 ? (
-          <div className="mt-2">
-            <Empty title="아직 결제가 없어요">영수증을 올리거나 직접 추가해 주세요.</Empty>
-          </div>
-        ) : (
-          [...groups.entries()].map(([day, items]) => (
-            <div key={day || "none"} className="mt-4">
-              <h3 className="mb-2 text-sm font-semibold text-neutral-500">{day ? dayLabel(day) : "날짜 모름"}</h3>
-              <ul className="flex flex-col gap-2">
-                {items.map((e) => (
-                  <li key={e.id}>
-                    <ExpenseRow
-                      ctx={ctx}
-                      expense={e}
-                      duplicate={duplicateIds.has(e.id)}
-                      open={openId === e.id}
-                      onToggle={() => setOpenId(openId === e.id ? null : e.id)}
-                      editable={!finalized}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))
-        )}
-      </section>
-    </div>
-  );
-}
-
-function Uploader({ ctx }: { ctx: TripCtx }) {
-  const { view, tripId, token, reload } = ctx;
-  const [items, setItems] = useState<UploadItem[]>([]);
-  const [running, setRunning] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const seq = useRef(0);
+  const editingExpense = editing?.mode === "edit" ? view.expenses.find((e) => e.id === editing.id) : undefined;
 
   async function upload(files: File[]) {
-    const queue = files.map((f) => ({ key: ++seq.current, file: f }));
-    setItems(queue.map(({ key, file }) => ({ key, name: file.name || "사진", status: "waiting" })));
-    setRunning(true);
+    const queue = files.map((file) => ({ key: ++seq.current, file }));
+    setUploads(queue.map(({ key, file }) => ({ key, name: file.name || "사진", status: "waiting" })));
+    setUploading(true);
     const set = (key: number, patch: Partial<UploadItem>) =>
-      setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+      setUploads((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
     const api = await getApi();
     let next = 0;
     async function worker() {
       while (next < queue.length) {
         const { key, file } = queue[next++];
-        set(key, { status: "uploading" });
+        set(key, { status: "reading" });
         try {
-          await api.uploadReceipt(tripId, token, file);
+          // 한 장을 다 읽으면 바로 목록에 보이게 한다.
+          apply(await api.uploadReceipt(tripId, token, file));
           set(key, { status: "done" });
         } catch (e) {
-          set(key, {
-            status: "failed",
-            message: e instanceof ApiError ? e.message : "올리지 못했어요.",
-          });
+          set(key, { status: "failed", message: e instanceof ApiError ? e.message : "사진을 읽지 못했어요." });
         }
       }
     }
     await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, worker));
-    // 동시에 받은 응답의 순서가 섞일 수 있어 마지막에 한 번 새로 받는다.
     await reload();
-    setRunning(false);
+    setUploading(false);
   }
 
-  const done = items.filter((i) => i.status === "done").length;
+  const left = uploads.filter((u) => u.status === "waiting" || u.status === "reading").length;
+  const failed = uploads.filter((u) => u.status === "failed").length;
+  const read = uploads.filter((u) => u.status === "done").length;
+
   return (
-    <section className="rounded-xl border border-neutral-200 p-4">
-      <h2 className="text-lg font-bold">영수증 올리기</h2>
-      <p className="mt-1 text-sm text-neutral-600">여러 장을 한 번에 골라도 돼요. AI가 읽어서 결제를 만들어요.</p>
+    <div className="pt-4">
       <input
-        ref={input}
+        ref={fileInput}
         type="file"
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
         multiple
@@ -142,35 +79,126 @@ function Uploader({ ctx }: { ctx: TripCtx }) {
           if (files.length) upload(files);
         }}
       />
-      <Button
-        className="mt-4 w-full"
-        busy={running}
-        disabled={view.trip.is_demo}
-        onClick={() => input.current?.click()}
-      >
-        {running ? `읽는 중 (${done}/${items.length})` : "사진 고르기"}
-      </Button>
-      {view.trip.is_demo && <p className="mt-2 text-xs text-neutral-500">예시 여행에서는 사진을 올릴 수 없어요.</p>}
-      {items.length > 0 && (
-        <ul className="mt-3 flex flex-col gap-1.5 text-sm">
-          {items.map((it) => (
-            <li key={it.key} className="flex items-start justify-between gap-3">
-              <span className="min-w-0 truncate text-neutral-600">{it.name}</span>
-              <span
-                className={`shrink-0 text-right ${
-                  it.status === "failed" ? "text-red-700" : it.status === "done" ? "text-accent" : "text-neutral-500"
-                }`}
-              >
-                {it.status === "waiting" && "기다리는 중"}
-                {it.status === "uploading" && "읽는 중"}
-                {it.status === "done" && "완료"}
-                {it.status === "failed" && it.message}
-              </span>
-            </li>
-          ))}
-        </ul>
+
+      {uploads.length > 0 && (
+        <section aria-live="polite" className="mx-5 mb-4 rounded-xl bg-surface px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-semibold">
+              {uploading
+                ? `영수증을 읽고 있어요. ${left}장 남았어요`
+                : failed
+                  ? `${uploads.length}장 중 ${read}장을 읽었어요`
+                  : `${read}장을 모두 읽었어요`}
+            </p>
+            {!uploading && (
+              <button type="button" onClick={() => setUploads([])} className="-mr-2 min-h-11 shrink-0 px-2 text-[15px] text-ink-2">
+                닫기
+              </button>
+            )}
+          </div>
+          {uploading && <p className="text-[14px] text-ink-3">한 장에 10~20초쯤 걸려요. 다 읽은 결제는 아래 목록에 바로 나타나요.</p>}
+          <ul className="mt-2">
+            {uploads.map((u) => (
+              <li key={u.key} className="flex items-start justify-between gap-3 border-t border-line py-2.5 text-[15px] first:border-t-0">
+                <span className="min-w-0 truncate text-ink-2">{u.name}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-right">
+                  {u.status === "waiting" && <span className="text-ink-3">기다리는 중</span>}
+                  {u.status === "reading" && (
+                    <span className="flex items-center gap-1.5 text-accent">
+                      <Spinner />
+                      읽는 중
+                    </span>
+                  )}
+                  {u.status === "done" && <span className="text-ok">다 읽었어요</span>}
+                  {u.status === "failed" && <span className="text-bad">읽지 못했어요</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {uploads
+            .filter((u) => u.status === "failed")
+            .map((u) => (
+              <div key={u.key} className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-[14px] text-bad">
+                <p>
+                  <span className="font-semibold">{u.name}</span>: {u.message}
+                </p>
+                <button type="button" onClick={() => setEditing({ mode: "add" })} className="-ml-1 min-h-11 px-1 font-semibold underline underline-offset-2">
+                  직접 입력하기
+                </button>
+              </div>
+            ))}
+        </section>
       )}
-    </section>
+
+      {finalized && (
+        <Notice className="mx-5 mb-4">정산을 확정해서 결제를 바꿀 수 없어요. 바꾸려면 정산 탭에서 확정을 취소해 주세요.</Notice>
+      )}
+
+      {view.expenses.length === 0 ? (
+        <div className="px-5">
+          <Empty title="아직 결제가 없어요">
+            {view.trip.is_demo ? "직접 추가로 결제를 넣어 보세요." : "영수증 사진을 올리면 AI가 읽어서 여기에 채워요."}
+          </Empty>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-baseline justify-between px-5 pb-2">
+            <h2 className="text-[17px] font-bold">결제 {view.expenses.length}건</h2>
+            <p className="text-[15px] tabular-nums text-ink-2">합계 {won(total)}</p>
+          </div>
+          {view.duplicates.length > 0 && (
+            <Notice tone="warn" className="mx-5 mb-3">
+              같은 금액이 10분 안에 두 번 있어요. 같은 결제라면 하나를 정산에서 빼 주세요.
+            </Notice>
+          )}
+          {[...groups.entries()].map(([day, items]) => (
+            <section key={day || "none"} aria-label={day ? dayLabel(day) : "날짜 모름"}>
+              <h3 className="flex justify-between bg-surface px-5 py-1.5 text-[14px] font-semibold text-ink-2">
+                <span>{day ? dayLabel(day) : "날짜 모름"}</span>
+                <span className="font-normal tabular-nums text-ink-3">
+                  {won(items.filter((e) => !e.excluded).reduce((s, e) => s + e.amount, 0))}
+                </span>
+              </h3>
+              <ul>
+                {items.map((e) => (
+                  <li key={e.id} className="border-b border-line last:border-b-0">
+                    <ExpenseRow
+                      ctx={ctx}
+                      expense={e}
+                      duplicate={duplicateIds.has(e.id)}
+                      onOpen={finalized ? undefined : () => setEditing({ mode: "edit", id: e.id })}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      )}
+
+      {!finalized && (
+        <BottomBar>
+          <div className="flex gap-2">
+            <Button
+              className="flex-1"
+              busy={uploading}
+              disabled={view.trip.is_demo}
+              onClick={() => fileInput.current?.click()}
+            >
+              {uploading ? `읽는 중, ${left}장 남음` : "영수증 올리기"}
+            </Button>
+            <Button variant="secondary" className="shrink-0" onClick={() => setEditing({ mode: "add" })}>
+              직접 추가
+            </Button>
+          </div>
+          {view.trip.is_demo && <p className="mt-2 text-[13px] text-ink-3">예시 여행에서는 사진을 올릴 수 없어요.</p>}
+        </BottomBar>
+      )}
+
+      {editing && (editing.mode === "add" || editingExpense) && (
+        <ExpenseSheet ctx={ctx} expense={editingExpense} onClose={() => setEditing(null)} />
+      )}
+    </div>
   );
 }
 
@@ -178,66 +206,53 @@ function ExpenseRow({
   ctx,
   expense: e,
   duplicate,
-  open,
-  onToggle,
-  editable,
+  onOpen,
 }: {
   ctx: TripCtx;
   expense: Expense;
   duplicate: boolean;
-  open: boolean;
-  onToggle: () => void;
-  editable: boolean;
+  onOpen?: () => void;
 }) {
-  const name = new Map(ctx.view.members.map((m) => [m.id, m.name]));
-  const everyone = e.participant_ids.length === ctx.view.members.length;
-  return (
-    <div className={`rounded-xl border ${open ? "border-accent" : "border-neutral-200"} ${e.excluded ? "bg-neutral-50" : ""}`}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-14 w-full items-start gap-3 p-4 text-left">
-        <div className="min-w-0 flex-1">
-          <p className={`truncate font-semibold ${e.excluded ? "text-neutral-400 line-through" : ""}`}>{e.merchant_name}</p>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            {[timeLabel(e.paid_at, e.time_known), CATEGORY_LABEL[e.category], `${name.get(e.payer_member_id)} 결제`, everyone ? "전원" : `${e.participant_ids.length}명`]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
+  const { view } = ctx;
+  const payer = view.members.find((m) => m.id === e.payer_member_id)?.name ?? "";
+  const everyone = e.participant_ids.length === view.members.length;
+  const outside = e.warnings.some((w) => w.includes("기간 밖"));
+  const otherWarnings = e.warnings.filter((w) => !w.includes("기간 밖"));
+  const body = (
+    <>
+      <div className="min-w-0 flex-1">
+        <p className={`truncate font-medium ${e.excluded ? "text-ink-3 line-through" : ""}`}>{e.merchant_name}</p>
+        <p className="mt-0.5 text-[14px] text-ink-3">
+          {payer} 결제, {everyone ? "모두" : `${e.participant_ids.length}명`}
+          {timeLabel(e.paid_at, e.time_known) && <span className="tabular-nums">, {timeLabel(e.paid_at, e.time_known)}</span>}
+        </p>
+        {(e.excluded || duplicate || outside || otherWarnings.length > 0) && (
           <div className="mt-1 flex flex-wrap gap-1">
-            {e.source === "ai" && <Badge>AI 인식</Badge>}
-            {e.excluded && <Badge>제외</Badge>}
-            {duplicate && <Badge tone="warn">중복 의심</Badge>}
+            {e.excluded && <Tag>정산에서 뺌</Tag>}
+            {duplicate && <Tag tone="warn">중복 의심</Tag>}
+            {outside && <Tag tone="warn">여행 기간 밖</Tag>}
+            {otherWarnings.map((w, i) => (
+              <span key={i} className="text-[13px] text-warn">
+                {w}
+              </span>
+            ))}
           </div>
-          {e.warnings.map((w, i) => (
-            <p key={i} className="mt-1 text-xs text-amber-800">
-              {w}
-            </p>
-          ))}
-        </div>
-        <p className={`shrink-0 font-bold tabular-nums ${e.excluded ? "text-neutral-400" : ""}`}>{won(e.amount)}</p>
-      </button>
-      {open && editable && (
-        <div className="border-t border-neutral-200 p-4">
-          <ExpenseEditor ctx={ctx} expense={e} onDone={onToggle} />
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+      <p className={`shrink-0 font-semibold tabular-nums ${e.excluded ? "text-ink-3" : ""}`}>{won(e.amount)}</p>
+    </>
   );
-}
-
-function Badge({ children, tone = "plain" }: { children: React.ReactNode; tone?: "plain" | "warn" }) {
+  if (!onOpen) return <div className="flex min-h-16 items-start gap-3 px-5 py-3">{body}</div>;
   return (
-    <span
-      className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
-        tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-neutral-100 text-neutral-600"
-      }`}
-    >
-      {children}
-    </span>
+    <button type="button" onClick={onOpen} className="flex min-h-16 w-full items-start gap-3 px-5 py-3 text-left active:bg-surface">
+      {body}
+    </button>
   );
 }
 
-/** 결제를 직접 추가하거나(expense 없음) 고치는 양식. */
-function ExpenseEditor({ ctx, expense, onDone }: { ctx: TripCtx; expense?: Expense; onDone: () => void }) {
-  const { view, tripId, token, run } = ctx;
+/** 결제를 직접 추가하거나(expense 없음) 고치는 시트. */
+function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expense; onClose: () => void }) {
+  const { view, tripId, token, run, toast } = ctx;
   const [merchant, setMerchant] = useState(expense?.merchant_name ?? "");
   const [amount, setAmount] = useState(expense ? String(expense.amount) : "");
   const [date, setDate] = useState(expense?.paid_at?.slice(0, 10) ?? view.trip.start_date);
@@ -246,19 +261,31 @@ function ExpenseEditor({ ctx, expense, onDone }: { ctx: TripCtx; expense?: Expen
   const [payer, setPayer] = useState(expense?.payer_member_id ?? view.trip.leader_member_id);
   const [who, setWho] = useState<string[]>(expense?.participant_ids ?? view.members.map((m) => m.id));
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ merchant?: string; amount?: string; who?: string }>({});
 
   function toggle(id: string) {
     setWho(who.includes(id) ? who.filter((x) => x !== id) : view.members.map((m) => m.id).filter((x) => x === id || who.includes(x)));
   }
 
-  async function save() {
+  async function act(key: string, fn: Parameters<TripCtx["run"]>[0], done: string) {
+    if (busy) return;
+    setBusy(key);
+    const ok = await run(fn);
+    setBusy(null);
+    if (ok) {
+      toast(done);
+      onClose();
+    }
+  }
+
+  function save() {
     const value = Number(amount.replace(/[,\s원]/g, ""));
-    if (!merchant.trim()) return setError("어디서 썼는지 적어 주세요.");
-    if (!Number.isInteger(value) || value < 0) return setError("금액은 0 이상의 숫자로 적어 주세요.");
-    if (who.length === 0) return setError("함께한 사람을 한 명 이상 골라 주세요.");
-    setError(null);
-    setBusy("save");
+    const found: typeof errors = {};
+    if (!merchant.trim()) found.merchant = "어디서 썼는지 적어 주세요.";
+    if (!amount.trim() || !Number.isInteger(value) || value < 0) found.amount = "금액을 숫자로 적어 주세요.";
+    if (who.length === 0) found.who = "함께한 사람을 한 명 이상 골라 주세요.";
+    setErrors(found);
+    if (Object.keys(found).length) return;
     const body = {
       merchant_name: merchant.trim(),
       amount: value,
@@ -268,95 +295,124 @@ function ExpenseEditor({ ctx, expense, onDone }: { ctx: TripCtx; expense?: Expen
       payer_member_id: payer,
       participant_ids: who,
     };
-    const ok = await run((api) => (expense ? api.updateExpense(tripId, token, expense.id, body) : api.addExpense(tripId, token, body)));
-    setBusy(null);
-    if (ok) onDone();
-  }
-
-  async function act(key: string, fn: Parameters<TripCtx["run"]>[0], close = false) {
-    setBusy(key);
-    const ok = await run(fn);
-    setBusy(null);
-    if (ok && close) onDone();
+    act(
+      "save",
+      (api) => (expense ? api.updateExpense(tripId, token, expense.id, body) : api.addExpense(tripId, token, body)),
+      expense ? "저장했어요" : "결제를 추가했어요",
+    );
   }
 
   return (
-    <div className={`flex flex-col gap-4 ${expense ? "" : "rounded-xl border border-accent p-4"}`}>
-      {!expense && <h2 className="text-lg font-bold">직접 추가</h2>}
-      <Field label="어디서">
-        <input className={inputClass} value={merchant} maxLength={80} onChange={(e) => setMerchant(e.target.value)} placeholder="편의점" />
-      </Field>
-      <Field label="금액 (원)">
-        <input className={inputClass} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="12000" />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="날짜">
-          <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-        <Field label="시각 (선택)">
-          <input type="time" className={inputClass} value={time} onChange={(e) => setTime(e.target.value)} />
-        </Field>
-      </div>
-      <Field label="종류">
-        <select className={inputClass} value={category} onChange={(e) => setCategory(e.target.value as Category)}>
-          {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <fieldset>
-        <legend className="mb-1.5 text-sm font-semibold text-neutral-700">결제한 사람</legend>
-        <div className="flex flex-wrap gap-2">
-          {view.members.map((m) => (
-            <Chip key={m.id} selected={payer === m.id} onClick={() => setPayer(m.id)}>
-              {m.name}
-            </Chip>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend className="mb-1.5 text-sm font-semibold text-neutral-700">함께한 사람</legend>
-        <div className="flex flex-wrap gap-2">
-          {view.members.map((m) => (
-            <Chip key={m.id} selected={who.includes(m.id)} onClick={() => toggle(m.id)}>
-              {m.name}
-            </Chip>
-          ))}
-        </div>
-      </fieldset>
-      {error && <ErrorBox message={error} />}
-      <div className="flex gap-2">
-        <Button variant="secondary" className="flex-1" onClick={onDone}>
-          닫기
-        </Button>
-        <Button className="flex-1" busy={busy === "save"} onClick={save}>
+    <Sheet
+      title={expense ? "결제 고치기" : "결제 직접 추가"}
+      onClose={onClose}
+      footer={
+        <Button className="w-full" busy={busy === "save"} onClick={save}>
           {expense ? "저장" : "추가"}
         </Button>
-      </div>
-      {expense && (
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            className="flex-1"
-            busy={busy === "exclude"}
-            onClick={() => act("exclude", (api) => api.updateExpense(tripId, token, expense.id, { excluded: !expense.excluded }))}
-          >
-            {expense.excluded ? "정산에 다시 넣기" : "정산에서 제외"}
-          </Button>
-          <Button
-            variant="danger"
-            className="flex-1"
-            busy={busy === "delete"}
-            onClick={() => {
-              if (window.confirm("이 결제를 지울까요?")) act("delete", (api) => api.deleteExpense(tripId, token, expense.id), true);
-            }}
-          >
-            삭제
-          </Button>
+      }
+    >
+      <div className="flex flex-col gap-5 pt-2">
+        <Field label="어디서" error={errors.merchant}>
+          <input
+            className={inputClass}
+            value={merchant}
+            maxLength={80}
+            aria-invalid={Boolean(errors.merchant)}
+            onChange={(e) => setMerchant(e.target.value)}
+            placeholder="편의점"
+          />
+        </Field>
+        <Field label="금액" error={errors.amount}>
+          <div className="relative">
+            <input
+              className={`${inputClass} pr-10 text-right tabular-nums`}
+              inputMode="numeric"
+              value={amount}
+              aria-invalid={Boolean(errors.amount)}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0"
+            />
+            <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-3">원</span>
+          </div>
+        </Field>
+        <fieldset>
+          <legend className="mb-1.5 text-[14px] font-semibold text-ink-2">결제한 사람</legend>
+          <div className="flex flex-wrap gap-2">
+            {view.members.map((m) => (
+              <Chip key={m.id} selected={payer === m.id} onClick={() => setPayer(m.id)}>
+                {m.name}
+              </Chip>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="mb-1.5 text-[14px] font-semibold text-ink-2">
+            함께한 사람 <span className="font-normal text-ink-3">{who.length}명</span>
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {view.members.map((m) => (
+              <Chip key={m.id} selected={who.includes(m.id)} onClick={() => toggle(m.id)}>
+                {m.name}
+              </Chip>
+            ))}
+          </div>
+          {errors.who && <p role="alert" className="mt-1.5 text-[14px] text-bad">{errors.who}</p>}
+        </fieldset>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="날짜">
+            <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="시각 (선택)">
+            <input type="time" className={inputClass} value={time} onChange={(e) => setTime(e.target.value)} />
+          </Field>
         </div>
-      )}
-    </div>
+        <Field label="종류">
+          <select className={inputClass} value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+            {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {expense && expense.warnings.length > 0 && (
+          <Notice tone="warn">
+            {expense.warnings.map((w, i) => (
+              <p key={i}>{w}</p>
+            ))}
+          </Notice>
+        )}
+        {expense && (
+          <div className="flex gap-2 border-t border-line pt-4">
+            <Button
+              variant="secondary"
+              className="flex-1"
+              busy={busy === "exclude"}
+              onClick={() =>
+                act(
+                  "exclude",
+                  (api) => api.updateExpense(tripId, token, expense.id, { excluded: !expense.excluded }),
+                  expense.excluded ? "정산에 다시 넣었어요" : "정산에서 뺐어요",
+                )
+              }
+            >
+              {expense.excluded ? "정산에 다시 넣기" : "정산에서 빼기"}
+            </Button>
+            <Button
+              variant="danger"
+              className="flex-1"
+              busy={busy === "delete"}
+              onClick={() => {
+                if (window.confirm("이 결제를 지울까요? 되돌릴 수 없어요."))
+                  act("delete", (api) => api.deleteExpense(tripId, token, expense.id), "결제를 지웠어요");
+              }}
+            >
+              삭제
+            </Button>
+          </div>
+        )}
+      </div>
+    </Sheet>
   );
 }

@@ -3,37 +3,49 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError, getApi } from "@/lib/api";
+import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
-import { BANKS } from "@/lib/banks";
-import { Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
+import { BottomBar, Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
+
+const STEP_TITLES = ["어떤 여행인가요?", "누구와 함께했나요?", "누가 돈을 받나요?"] as const;
+
+function isoDate(d: Date): string {
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
+}
+
+function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return isoDate(d);
+}
+
+type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account", string>>;
 
 export default function NewTrip() {
   const router = useRouter();
+  const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  // 여행을 다녀와서 정산하는 경우가 많아 2박 3일 전부터 오늘까지를 기본으로 둔다.
+  const [start, setStart] = useState(() => daysAgo(2));
+  const [end, setEnd] = useState(() => daysAgo(0));
   const [members, setMembers] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [leader, setLeader] = useState("");
   const [bank, setBank] = useState("");
   const [account, setAccount] = useState("");
   const [holder, setHolder] = useState("");
+  const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   function addMember() {
     const n = draft.trim();
     if (!n) return;
-    if (members.includes(n)) {
-      setError("같은 이름이 이미 있어요.");
-      return;
-    }
-    if (members.length >= 12) {
-      setError("함께한 사람은 12명까지예요.");
-      return;
-    }
-    setError(null);
+    if (members.includes(n)) return setErrors({ member: "같은 이름이 이미 있어요. 성이나 별명을 붙여 주세요." });
+    if (members.length >= 12) return setErrors({ member: "함께한 사람은 12명까지예요." });
+    setErrors({});
     setMembers([...members, n]);
     if (!leader) setLeader(n);
     setDraft("");
@@ -44,24 +56,35 @@ export default function NewTrip() {
     if (leader === n) setLeader("");
   }
 
-  function check(): string | null {
-    if (!name.trim()) return "여행 이름을 적어 주세요.";
-    if (!start || !end) return "가는 날과 오는 날을 골라 주세요.";
-    if (end < start) return "오는 날이 가는 날보다 빨라요.";
-    if (members.length < 2) return "함께한 사람을 2명 이상 넣어 주세요.";
-    if (!leader) return "총무를 골라 주세요.";
-    return null;
+  function check(s: number): Errors {
+    if (s === 0) {
+      const e: Errors = {};
+      if (!name.trim()) e.name = "여행 이름을 적어 주세요.";
+      if (!start) e.start = "가는 날을 골라 주세요.";
+      if (!end) e.end = "오는 날을 골라 주세요.";
+      else if (start && end < start) e.end = "오는 날이 가는 날보다 빨라요.";
+      return e;
+    }
+    if (s === 1) {
+      if (draft.trim() && !members.includes(draft.trim())) return { member: "적은 이름을 추가하려면 엔터를 눌러 주세요." };
+      return members.length < 2 ? { member: "함께한 사람을 2명 이상 넣어 주세요." } : {};
+    }
+    const e: Errors = {};
+    if (!leader) e.leader = "총무를 골라 주세요.";
+    const digits = account.replace(/[\s-]/g, "");
+    if (account.trim() && !/^\d{8,16}$/.test(digits)) e.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
+    return e;
   }
 
-  async function submit(e: FormEvent) {
+  async function next(e: FormEvent) {
     e.preventDefault();
-    const problem = check();
-    if (problem) {
-      setError(problem);
-      return;
-    }
+    const found = check(step);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    if (step < 2) return setStep(step + 1);
+
     setBusy(true);
-    setError(null);
+    setServerError(null);
     try {
       const api = await getApi();
       const hasPayout = bank.trim() || account.trim() || holder.trim();
@@ -78,109 +101,157 @@ export default function NewTrip() {
       saveTrip({ ...res, name: name.trim() });
       router.push(tripPath(res.trip_id, res.admin_token));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "여행을 만들지 못했어요.");
+      setServerError(err instanceof ApiError ? err.message : "여행을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       setBusy(false);
     }
   }
 
-  return (
-    <main className="pt-6">
-      <button type="button" onClick={() => router.push("/")} className="-ml-2 min-h-12 px-2 text-sm text-neutral-500">
-        처음으로
-      </button>
-      <h1 className="mt-2 text-2xl font-bold">새 여행 만들기</h1>
-      <form onSubmit={submit} className="mt-6 flex flex-col gap-5" noValidate>
-        <Field label="여행 이름">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="제주 2박 3일" maxLength={60} />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="가는 날">
-            <input type="date" className={inputClass} value={start} onChange={(e) => setStart(e.target.value)} />
-          </Field>
-          <Field label="오는 날">
-            <input type="date" className={inputClass} value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
-          </Field>
-        </div>
+  function back() {
+    setErrors({});
+    if (step === 0) router.push("/");
+    else setStep(step - 1);
+  }
 
-        <div>
-          <Field label="함께한 사람" hint="2~12명. 이름을 적고 추가를 눌러 주세요.">
-            <div className="flex gap-2">
+  return (
+    <main className="px-5 pt-3">
+      <div className="flex items-center justify-between">
+        <button type="button" onClick={back} className="-ml-2 min-h-11 px-2 text-[15px] text-ink-2">
+          {step === 0 ? "처음으로" : "이전"}
+        </button>
+        <span className="text-[14px] tabular-nums text-ink-3">{step + 1} / 3</span>
+      </div>
+      <div className="mt-1 flex gap-1" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span key={i} className={`h-[3px] flex-1 rounded-full ${i <= step ? "bg-accent" : "bg-line"}`} />
+        ))}
+      </div>
+
+      <h1 className="mt-8 text-[22px] font-bold">{STEP_TITLES[step]}</h1>
+
+      <form id="new-trip" onSubmit={next} noValidate className="mt-6 flex flex-col gap-5">
+        {step === 0 && (
+          <>
+            <Field label="여행 이름" error={errors.name}>
               <input
                 className={inputClass}
-                value={draft}
-                maxLength={20}
-                placeholder="이름"
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    addMember();
-                  }
-                }}
+                value={name}
+                autoFocus
+                maxLength={60}
+                aria-invalid={Boolean(errors.name)}
+                placeholder="제주 2박 3일"
+                onChange={(e) => setName(e.target.value)}
               />
-              <Button variant="secondary" className="shrink-0" onClick={addMember}>
-                추가
-              </Button>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="가는 날" error={errors.start}>
+                <input type="date" className={inputClass} value={start} aria-invalid={Boolean(errors.start)} onChange={(e) => setStart(e.target.value)} />
+              </Field>
+              <Field label="오는 날" error={errors.end}>
+                <input
+                  type="date"
+                  className={inputClass}
+                  value={end}
+                  min={start || undefined}
+                  aria-invalid={Boolean(errors.end)}
+                  onChange={(e) => setEnd(e.target.value)}
+                />
+              </Field>
             </div>
-          </Field>
-          {members.length > 0 && (
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {members.map((m) => (
-                <li key={m}>
-                  <button
-                    type="button"
-                    onClick={() => removeMember(m)}
-                    aria-label={`${m} 빼기`}
-                    className="inline-flex min-h-12 items-center gap-2 rounded-full border border-neutral-300 px-4 text-[15px]"
-                  >
-                    {m}
-                    <span aria-hidden className="text-neutral-400">
-                      ×
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {members.length > 0 && (
-          <fieldset>
-            <legend className="mb-1.5 text-sm font-semibold text-neutral-700">총무</legend>
-            <div className="flex flex-wrap gap-2">
-              {members.map((m) => (
-                <Chip key={m} selected={leader === m} onClick={() => setLeader(m)}>
-                  {m}
-                </Chip>
-              ))}
-            </div>
-          </fieldset>
+          </>
         )}
 
-        <fieldset className="flex flex-col gap-3 rounded-xl border border-neutral-200 p-4">
-          <legend className="px-1 text-sm font-semibold text-neutral-700">총무 계좌 (선택)</legend>
-          <p className="text-xs text-neutral-500">친구들이 보낼 돈과 함께 이 계좌를 보게 돼요.</p>
-          <Field label="은행">
-            <input className={inputClass} list="banks" value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
-            <datalist id="banks">
-              {BANKS.map((b) => (
-                <option key={b} value={b} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label="계좌번호">
-            <input className={inputClass} inputMode="numeric" value={account} onChange={(e) => setAccount(e.target.value)} placeholder="숫자와 -" />
-          </Field>
-          <Field label="예금주">
-            <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
-          </Field>
-        </fieldset>
+        {step === 1 && (
+          <>
+            <Field label="이름" hint="이름을 적고 엔터를 누르면 추가돼요. 2~12명이에요." error={errors.member}>
+              <div className="flex gap-2">
+                <input
+                  className={inputClass}
+                  value={draft}
+                  autoFocus
+                  maxLength={20}
+                  enterKeyHint="done"
+                  aria-invalid={Boolean(errors.member)}
+                  placeholder="예: 지원"
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      addMember();
+                    }
+                  }}
+                />
+                <Button variant="secondary" className="shrink-0" onClick={addMember}>
+                  추가
+                </Button>
+              </div>
+            </Field>
+            {members.length > 0 && (
+              <ul className="border-t border-line">
+                {members.map((m) => (
+                  <li key={m} className="flex min-h-13 items-center justify-between border-b border-line">
+                    <span className="font-medium">{m}</span>
+                    <button type="button" onClick={() => removeMember(m)} aria-label={`${m} 빼기`} className="-mr-2 min-h-11 px-2 text-[15px] text-ink-3">
+                      빼기
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
 
-        {error && <ErrorBox message={error} />}
-        <Button type="submit" busy={busy} className="w-full">
-          만들기
-        </Button>
+        {step === 2 && (
+          <>
+            <fieldset>
+              <legend className="mb-1.5 text-[14px] font-semibold text-ink-2">총무</legend>
+              <div className="flex flex-wrap gap-2">
+                {members.map((m) => (
+                  <Chip key={m} selected={leader === m} onClick={() => setLeader(m)}>
+                    {m}
+                  </Chip>
+                ))}
+              </div>
+              {errors.leader && <p role="alert" className="mt-1.5 text-[14px] text-bad">{errors.leader}</p>}
+            </fieldset>
+            <div className="border-t border-line pt-5">
+              <p className="font-semibold">총무 계좌 <span className="font-normal text-ink-3">(선택)</span></p>
+              <p className="mt-0.5 text-[15px] text-ink-2">친구들이 보낼 돈과 함께 이 계좌를 보게 돼요.</p>
+            </div>
+            <Field label="은행">
+              <input className={inputClass} list="banks" value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
+              <datalist id="banks">
+                {BANKS.map((b) => (
+                  <option key={b} value={b} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="계좌번호" error={errors.account}>
+              <input
+                className={inputClass}
+                inputMode="numeric"
+                value={account}
+                aria-invalid={Boolean(errors.account)}
+                onChange={(e) => setAccount(e.target.value)}
+                placeholder="숫자와 -"
+              />
+            </Field>
+            <Field label="예금주">
+              <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
+            </Field>
+          </>
+        )}
       </form>
+
+      <BottomBar>
+        {serverError && (
+          <div className="mb-3">
+            <ErrorBox message={serverError} />
+          </div>
+        )}
+        <Button type="submit" form="new-trip" busy={busy} className="w-full">
+          {step < 2 ? "다음" : "여행 만들기"}
+        </Button>
+      </BottomBar>
     </main>
   );
 }

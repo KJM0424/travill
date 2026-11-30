@@ -24,6 +24,15 @@ export function dayLabel(date: string): string {
   return `${d.getMonth() + 1}월 ${d.getDate()}일 (${week})`;
 }
 
+/** "2026-11-20", "2026-11-22" → "11월 20일 ~ 22일" */
+export function dateRange(start: string, end: string): string {
+  const [, sm, sd] = start.split("-").map(Number);
+  const [, em, ed] = end.split("-").map(Number);
+  if (!sm || !em) return `${start} ~ ${end}`;
+  if (start === end) return `${sm}월 ${sd}일`;
+  return sm === em ? `${sm}월 ${sd}일 ~ ${ed}일` : `${sm}월 ${sd}일 ~ ${em}월 ${ed}일`;
+}
+
 /** 일시의 "19:12" 부분. 시간을 모르면 빈 문자열. */
 export function timeLabel(paidAt: string | null, timeKnown: boolean): string {
   return paidAt && timeKnown ? paidAt.slice(11, 16) : "";
