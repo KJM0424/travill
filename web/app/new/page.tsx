@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError, getApi } from "@/lib/api";
+import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
 import { BANKS } from "@/lib/banks";
 import { Button, Chip, ErrorBox, Field, inputClass } from "@/components/ui";
@@ -75,7 +76,7 @@ export default function NewTrip() {
           : null,
       });
       saveTrip({ ...res, name: name.trim() });
-      router.push(`/t/${res.trip_id}?k=${encodeURIComponent(res.admin_token)}`);
+      router.push(tripPath(res.trip_id, res.admin_token));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "여행을 만들지 못했어요.");
       setBusy(false);
