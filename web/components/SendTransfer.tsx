@@ -17,7 +17,10 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
   const { view, tripId, token, run, toast } = ctx;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const to = view.members.find((m) => m.id === t.to_member_id)?.name ?? "";
+  const receiver = view.members.find((m) => m.id === t.to_member_id);
+  const to = receiver?.name ?? "";
+  // 화면에는 받는 사람이 넣은 모양(하이픈 포함)으로 보이고, 복사는 숫자만(pay.copy_text)이다.
+  const shownAccount = receiver?.payout?.account_number ?? t.pay?.account_number ?? null;
 
   async function markSent(sent: boolean) {
     if (busy || !t.id) return false;
@@ -75,7 +78,9 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
           </div>
         </>
       )}
-      {open && t.pay && <SendSheet t={t} to={to} onClose={() => setOpen(false)} onSent={() => markSent(true)} busy={busy} />}
+      {open && t.pay && (
+        <SendSheet t={t} to={to} account={shownAccount} onClose={() => setOpen(false)} onSent={() => markSent(true)} busy={busy} />
+      )}
     </li>
   );
 }
@@ -83,12 +88,14 @@ export default function SendTransfer({ ctx, t, friendUrl }: { ctx: TripCtx; t: T
 function SendSheet({
   t,
   to,
+  account,
   onClose,
   onSent,
   busy,
 }: {
   t: Transfer;
   to: string;
+  account: string | null;
   onClose: () => void;
   onSent: () => Promise<boolean>;
   busy: boolean;
@@ -130,9 +137,7 @@ function SendSheet({
   return (
     <Sheet title="계좌와 금액을 복사했어요" onClose={onClose}>
       <dl className="mt-1 border-t border-line">
-        {pay.account_number && (
-          <Row label="계좌" value={`${pay.bank ?? ""} ${pay.account_number}`.trim()} big />
-        )}
+        {account && <Row label="계좌" value={`${pay.bank ?? ""} ${account}`.trim()} big />}
         {pay.account_holder && <Row label="예금주" value={pay.account_holder} />}
         <Row label="금액" value={won(t.amount)} big />
       </dl>
