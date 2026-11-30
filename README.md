@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| 배포 주소 | 배포 뒤 추가 |
-| 백엔드 주소 | 배포 뒤 추가 |
+| 배포 주소 | https://travill.vercel.app · **예시 여행으로 둘러보기**로 영수증 없이 모든 화면을 볼 수 있다 |
+| 백엔드 주소 | https://travill.onrender.com (`GET /health`). 무료 서버라 한동안 쓰지 않으면 첫 요청이 느리다 |
 | 시연 영상 | 배포 뒤 추가 |
 | 발표 자료 | 배포 뒤 추가 |
 | 문서 | 기획 [`PRD.md`](PRD.md) · DB [`db.md`](db.md) · 설계 [`docs/design.md`](docs/design.md) · 안정성 시연 [`docs/stability.md`](docs/stability.md) · AI 활용 기록 [`docs/ai-log.md`](docs/ai-log.md) |
