@@ -11,7 +11,6 @@ from app.repo.base import TripRepo, TripState
 
 Role = Literal["admin", "member"]
 
-TRIP_NOT_FOUND = AppError(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.")
 
 
 def new_token() -> str:
@@ -58,4 +57,4 @@ def require_admin(role: Role) -> None:
 
 
 def _not_found() -> AppError:
-    return AppError(TRIP_NOT_FOUND.status_code, TRIP_NOT_FOUND.error_code, TRIP_NOT_FOUND.message)
+    return AppError(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.")
