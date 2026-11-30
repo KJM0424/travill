@@ -410,7 +410,9 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       const { res, trip } = await insertTrip(body, false);
       if (uid) {
         trip.owner_user_id = uid;
-        trip.members = trip.members.map((m) => (m.id === trip.leader_member_id ? { ...m, user_id: uid } : m));
+        // me가 일행에 있으면 그 일행을, 없으면 총무 일행을 내 계정에 묶는다.
+        const mine = trip.members.find((m) => m.name === body.me?.trim())?.id ?? trip.leader_member_id;
+        trip.members = trip.members.map((m) => (m.id === mine ? { ...m, user_id: uid } : m));
       }
       save(store.load(), trip);
       return res;

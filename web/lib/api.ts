@@ -17,6 +17,8 @@ export interface CreateTripRequest {
   end_date: string;
   members: string[];
   leader: string;
+  /** 만든 사람의 일행 이름(로그인했을 때). 그 일행을 만든 사람 계정에 묶는다. */
+  me?: string;
   payout?: Payout | null;
 }
 

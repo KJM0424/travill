@@ -87,6 +87,16 @@ describe("fake: 계정", () => {
     expect(v.my_member_id).toBe(v.trip.leader_member_id);
   });
 
+  it("me를 보내면 그 일행을 내 계정에 묶어요(총무가 아니어도)", async () => {
+    await signup("민수", "minsu@example.com");
+    const t = await api.createTrip({ ...body, me: "민수" });
+    const v = await api.getTrip(t.trip_id, "");
+    expect(v.role).toBe("admin");
+    expect(v.members.find((m) => m.id === v.my_member_id)?.name).toBe("민수");
+    expect(v.members.filter((m) => m.linked).map((m) => m.name)).toEqual(["민수"]);
+    expect((await api.me()).trips[0].member_name).toBe("민수");
+  });
+
   it("같은 이메일은 다시 가입할 수 없고 틀린 비밀번호는 401이에요", async () => {
     await signup("지원", "a@example.com");
     await expect(signup("지원", "a@example.com")).rejects.toMatchObject({ errorCode: "EMAIL_TAKEN" });
