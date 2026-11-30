@@ -27,6 +27,7 @@ class MemberRow:
     name: str
     position: int
     user_id: str | None = None
+    payout: dict[str, Any] | None = None
 
 
 @dataclass
@@ -62,6 +63,7 @@ class Profile:
     user_id: str
     email: str
     display_name: str
+    payout: dict[str, Any] | None = None
 
 
 @dataclass
@@ -150,6 +152,19 @@ class TripRepo(Protocol):
         """친구 토큰의 해시를 바꾼다. 예전 친구 링크는 바로 쓸 수 없게 된다."""
         ...
 
+    def member_payout_ready(self) -> bool:
+        """004_member_payout.sql이 적용됐는지."""
+        ...
+
+    def set_member_payout(
+        self, trip_id: str, member_id: str, payout: dict[str, Any] | None, is_leader: bool
+    ) -> None:
+        """일행의 받을 계좌. 총무 일행이면 trips.payout도 같이 바꾼다.
+
+        004가 없는 DB에서는 총무 일행만 된다(trips.payout). 나머지는 AccountsNotReady.
+        """
+        ...
+
 
 class AccountRepo(Protocol):
     """계정 기능의 저장소. 003을 실행하지 않은 DB에서는 AccountsNotReady를 낸다."""
@@ -172,6 +187,14 @@ class AccountRepo(Protocol):
 
     def set_trip_owner(self, trip_id: str, user_id: str) -> None:
         """여행의 주인."""
+        ...
+
+    def profile_payout(self, user_id: str) -> dict[str, Any] | None:
+        """계정의 기본 받을 계좌. 004가 없으면 None."""
+        ...
+
+    def set_profile_payout(self, user_id: str, payout: dict[str, Any] | None) -> None:
+        """계정의 기본 받을 계좌를 바꾼다. 004가 없으면 AccountsNotReady."""
         ...
 
     def link_member(self, trip_id: str, member_id: str, user_id: str) -> None:

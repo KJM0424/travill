@@ -104,6 +104,18 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 - 새 테이블도 RLS를 켜고 정책을 두지 않는다. 이미 실행한 001, 002를 다시 실행하지 않아도 되게 `alter table … add column if not exists`로 쓴다.
 - 003을 실행하지 않은 DB에서는 계정 기능만 503 `ACCOUNTS_NOT_READY`이고 나머지는 지금처럼 동작해야 한다(열이 없다는 오류를 받으면 예전 조회로 물러난다).
 
+## 5-1. 사람마다 받을 계좌 (`supabase/004_member_payout.sql`)
+
+송금은 총무에게만 가지 않는다. 받는 사람의 계좌로 버튼 한 번에 바로 보내게 한다.
+
+- `TripView.members[].payout`: `{"bank","account_number","account_holder","toss_id"}` 또는 `null`. 여행에 들어올 수 있는 사람은 모두 본다.
+- `PUT /api/trips/{trip_id}/members/{member_id}/payout`: admin 또는 member(토큰이든 Bearer든). 본문은 payout 전체(모두 선택, 검사 규칙은 trip.payout과 같다). 빈 본문이면 지운다. 확정 뒤에도 된다. 응답 `TripView`. 없는 일행은 404 `MEMBER_NOT_FOUND`.
+- `trip.payout`은 남기되 늘 "총무 일행의 payout"과 같다. 여행 만들기의 `payout`과 `PATCH /api/trips/{id}/payout`은 총무 일행의 payout을 바꾸는 것과 같다.
+- 계정의 기본 받을 계좌: `GET /api/me`의 `user.payout`, `PUT /api/me/payout`(Bearer, 본문 payout, 응답 `Me`). 계정이 일행에 묶일 때(여행 만들기, claim, invites) 그 일행의 payout이 비어 있고 기본 계좌가 있으면 복사한다. 로그인한 사람이 자기 일행의 payout을 저장하면 기본 계좌가 비어 있을 때 거기에도 저장한다.
+- `transfers[].pay`: 받는 사람의 payout이 있으면 `{"bank","account_number","account_holder","toss_me","copy_text"}`, 없으면 `null`. `account_number`는 숫자만. `toss_me`는 받는 사람의 `toss_id`가 있으면 `https://toss.me/{id}`. `copy_text`는 `"{은행} {계좌번호 숫자만} {금액}원"`(예: `카카오뱅크 3333012345678 28000원`), 계좌 없이 토스 아이디만 있으면 `"{금액}원"`. `pay_links`는 그대로 두되 값도 받는 사람의 계좌로 만든다.
+- `transfers[].message`도 받는 사람의 payout으로 만든다.
+- DB: `members.payout jsonb null`, `profiles.payout jsonb null`. 기존 `trips.payout`은 총무 일행의 payout으로 옮긴다(여러 번 실행해도 같다). 004를 실행하지 않은 DB에서는 지금처럼 총무 계좌만 동작하고, 사람별 계좌 저장과 기본 계좌 저장만 503 `ACCOUNTS_NOT_READY`다(조회는 열이 없다는 오류를 받으면 한 단계 앞의 조회로 물러난다).
+
 ## 6. 화면
 
 - 머리말 오른쪽: 로그인 전 `로그인`, 후에는 이름과 알림 개수.

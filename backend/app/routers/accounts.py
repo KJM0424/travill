@@ -19,6 +19,7 @@ from app.schemas import (
     LoginRequest,
     MeOut,
     NotificationOut,
+    PayoutIn,
     RefreshRequest,
     SessionOut,
     SignupRequest,
@@ -73,6 +74,12 @@ def refresh(body: RefreshRequest, auth: AuthDep) -> SessionOut:
 def me(user: RequiredUserDep, repo: RepoDep) -> MeOut:
     """내 계정, 안 읽은 알림 수, 내 여행."""
     return accounts.me(repo, user)
+
+
+@router.put("/me/payout", response_model=MeOut)
+def set_my_payout(body: PayoutIn, user: RequiredUserDep, repo: RepoDep) -> MeOut:
+    """계정의 기본 받을 계좌. 계정이 일행에 묶일 때 그 일행의 계좌가 비어 있으면 복사된다."""
+    return accounts.set_default_payout(repo, user, body)
 
 
 @router.get("/me/contacts", response_model=list[ContactOut])

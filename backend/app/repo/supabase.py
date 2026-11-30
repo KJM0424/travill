@@ -28,6 +28,10 @@ _TRIP_REST = (
 TRIP_SELECT_ACCOUNTS = (
     _TRIP_COLUMNS + "owner_user_id,members(id,trip_id,name,position,user_id)," + _TRIP_REST
 )
+# 004_member_payout.sql의 members.payout까지 읽는 조회. 열이 없으면 TRIP_SELECT_ACCOUNTS로 물러난다.
+TRIP_SELECT_PAYOUT = (
+    _TRIP_COLUMNS + "owner_user_id,members(id,trip_id,name,position,user_id,payout)," + _TRIP_REST
+)
 # 다시 확인하기 전까지 "003 없음"을 기억하는 시간.
 NOT_READY_RECHECK_S = 60.0
 TRIP_SELECT = (
@@ -67,6 +71,8 @@ class SupabaseRepo:
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="supabase")
         self._accounts_ready: bool | None = None
         self._not_ready_at = 0.0
+        self._payout_ready: bool | None = None
+        self._payout_not_ready_at = 0.0
 
     def _call(
         self,
@@ -93,6 +99,9 @@ class SupabaseRepo:
         self._call("POST", "/trips", json=_trip_json(trip))
         try:
             rows = [_member_json(m) for m in members]
+            # 004가 없는 DB에는 members.payout을 보내지 않는다(총무 계좌는 trips.payout에 있다).
+            if any(m.payout for m in members) and self.member_payout_ready():
+                rows = [{**row, "payout": m.payout} for row, m in zip(rows, members, strict=True)]
             # PostgREST는 한 번에 넣는 행들의 키가 모두 같아야 한다(다르면 400).
             # 한 명이라도 계정에 묶였으면 나머지에도 user_id를 null로 채운다.
             if any("user_id" in row for row in rows):
@@ -110,6 +119,18 @@ class SupabaseRepo:
         return _state(rows[0])
 
     def _select_trips(self, params: dict[str, str]) -> list[dict[str, Any]]:
+        if self._known_ready() is not False and self._known_payout_ready() is not False:
+            try:
+                rows = self._call(
+                    "GET", "/trips", params={**params, "select": TRIP_SELECT_PAYOUT}, prefer=""
+                )
+                self._payout_ready = self._accounts_ready = True
+                return rows
+            except RepoError as exc:
+                if exc.status_code != 400:
+                    raise
+                # 004(또는 003)를 실행하지 않았다. 한 단계 앞의 조회로 물러난다.
+                self._payout_ready, self._payout_not_ready_at = False, time.monotonic()
         if self._known_ready() is not False:
             try:
                 return self._call(
@@ -126,6 +147,58 @@ class SupabaseRepo:
         if self._accounts_ready is False and time.monotonic() - self._not_ready_at > NOT_READY_RECHECK_S:
             self._accounts_ready = None
         return self._accounts_ready
+
+    def _known_payout_ready(self) -> bool | None:
+        if self._payout_ready is False and time.monotonic() - self._payout_not_ready_at > NOT_READY_RECHECK_S:
+            self._payout_ready = None
+        return self._payout_ready
+
+    def member_payout_ready(self) -> bool:
+        """members.payout 열이 있는지 한 번 보고 기억한다."""
+        known = self._known_payout_ready()
+        if known is not None:
+            return known
+        try:
+            self._call("GET", "/members", params={"select": "payout", "limit": "1"}, prefer="")
+        except RepoError as exc:
+            if exc.status_code != 400:
+                raise
+            self._payout_ready, self._payout_not_ready_at = False, time.monotonic()
+            return False
+        self._payout_ready = True
+        return True
+
+    def set_member_payout(
+        self, trip_id: str, member_id: str, payout: dict[str, Any] | None, is_leader: bool
+    ) -> None:
+        """일행의 받을 계좌. 총무 일행이면 trips.payout도 같이 바꾼다."""
+        ready = self.member_payout_ready()
+        if not ready and not is_leader:
+            raise AccountsNotReady()
+        if is_leader:
+            self._call("PATCH", "/trips", params={"id": f"eq.{trip_id}"}, json={"payout": payout})
+        if ready:
+            self._call(
+                "PATCH",
+                "/members",
+                params={"id": f"eq.{member_id}", "trip_id": f"eq.{trip_id}"},
+                json={"payout": payout},
+            )
+
+    def profile_payout(self, user_id: str) -> dict[str, Any] | None:
+        """계정의 기본 받을 계좌. 004가 없으면 None."""
+        if not self.accounts_ready() or not self.member_payout_ready():
+            return None
+        rows = self._call(
+            "GET", "/profiles", params={"user_id": f"eq.{user_id}", "select": "payout"}, prefer=""
+        )
+        return rows[0]["payout"] if rows else None
+
+    def set_profile_payout(self, user_id: str, payout: dict[str, Any] | None) -> None:
+        """계정의 기본 받을 계좌를 바꾼다."""
+        if not self.accounts_ready() or not self.member_payout_ready():
+            raise AccountsNotReady()
+        self._call("PATCH", "/profiles", params={"user_id": f"eq.{user_id}"}, json={"payout": payout})
 
     def _mark_not_ready(self) -> None:
         self._accounts_ready, self._not_ready_at = False, time.monotonic()
@@ -450,7 +523,8 @@ def _state(row: dict[str, Any]) -> TripState:
         owner_user_id=row.get("owner_user_id"),
     )
     members = [
-        MemberRow(m["id"], m["trip_id"], m["name"], m["position"], m.get("user_id")) for m in row["members"]
+        MemberRow(m["id"], m["trip_id"], m["name"], m["position"], m.get("user_id"), m.get("payout"))
+        for m in row["members"]
     ]
     expenses = [
         ExpenseRow(
