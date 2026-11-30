@@ -106,7 +106,9 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
   }
   // 서버가 송금별 계좌(pay)를 줄 때만: 받을 돈이 있는데 계좌가 없는 사람.
   const noAccount = [...new Set(view.transfers.filter((t) => t.pay === null).map((t) => t.to_member_id))];
-  const leaderSends = finalized ? view.transfers.filter((t) => t.from_member_id === view.trip.leader_member_id && t.pay !== undefined) : [];
+  // 나(계정에 묶인 일행, 없으면 총무 토큰으로 들어온 총무 일행)가 보내는 송금은 재촉 대신 보내기 행으로 보인다.
+  const myId = view.my_member_id ?? view.trip.leader_member_id;
+  const leaderSends = finalized ? view.transfers.filter((t) => t.from_member_id === myId && t.pay !== undefined) : [];
 
   async function remind(id: string) {
     if (await act(`remind-${id}`, (api) => api.remind(tripId, token, id), "재촉 알림을 보냈어요")) {
@@ -202,6 +204,7 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                       </button>
                     </div>
                     {!t.sent_at &&
+                      t.from_member_id !== myId &&
                       (linked.has(t.from_member_id) ? (
                         <div className="ml-auto flex items-center gap-1 whitespace-nowrap">
                           <button
