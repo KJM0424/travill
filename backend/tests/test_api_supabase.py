@@ -102,24 +102,56 @@ def test_get_state_missing_trip():
     assert repo_with(fake).get_state(TRIP_ID) is None
 
 
-def test_add_expenses_posts_rows_and_participants():
+def _expense_row() -> ExpenseRow:
+    return ExpenseRow(E1, TRIP_ID, "ai", "편의점", None, datetime(2026, 11, 21, 9, 30), True,
+                      12000, "etc", A, False, "hmac", ["경고"], [A, B])
+
+
+def test_add_expenses_uses_one_rpc():
+    fake = FakeSupabase({("POST", "/rpc/add_expenses"): httpx.Response(204)})
+    repo_with(fake).add_expenses([_expense_row()])
+    assert len(fake.requests) == 1
+    [row] = fake.body(0)["rows"]
+    assert row["paid_at"] == "2026-11-21T09:30:00"
+    assert row["participant_ids"] == [A, B]
+
+
+def test_add_expenses_falls_back_when_rpc_missing():
+    fake = FakeSupabase({("POST", "/rpc/add_expenses"): httpx.Response(404, json={"code": "PGRST202"})})
+    repo_with(fake).add_expenses([_expense_row()])
+    assert [r.url.path for r in fake.requests][1:] == ["/rest/v1/expenses", "/rest/v1/expense_participants"]
+    assert "participant_ids" not in fake.body(1)[0]
+    assert fake.body(2) == [{"expense_id": E1, "member_id": A}, {"expense_id": E1, "member_id": B}]
+
+
+def test_add_expenses_other_rpc_error_raises():
+    fake = FakeSupabase({("POST", "/rpc/add_expenses"): httpx.Response(400, json={})})
+    with pytest.raises(RepoError):
+        repo_with(fake).add_expenses([_expense_row()])
+    assert len(fake.requests) == 1
+
+
+def test_set_share_token_hash():
     fake = FakeSupabase()
-    expense = ExpenseRow(E1, TRIP_ID, "ai", "편의점", None, datetime(2026, 11, 21, 9, 30), True,
-                         12000, "etc", A, False, "hmac", ["경고"], [A, B])
-    repo_with(fake).add_expenses([expense])
-    assert fake.body(0)[0]["paid_at"] == "2026-11-21T09:30:00"
-    assert "participant_ids" not in fake.body(0)[0]
-    assert fake.body(1) == [{"expense_id": E1, "member_id": A}, {"expense_id": E1, "member_id": B}]
+    repo_with(fake).set_share_token_hash(TRIP_ID, "new-hash")
+    [request] = fake.requests
+    assert request.method == "PATCH" and request.url.params["id"] == f"eq.{TRIP_ID}"
+    assert fake.body(0) == {"share_token_hash": "new-hash"}
 
 
 def test_update_expense_replaces_participants():
     fake = FakeSupabase()
     repo_with(fake).update_expense(TRIP_ID, E1, {"amount": 1, "paid_at": None}, [B])
-    patch, delete, post = fake.requests
-    assert patch.method == "PATCH" and patch.url.params["trip_id"] == f"eq.{TRIP_ID}"
-    assert fake.body(0) == {"amount": 1, "paid_at": None}
-    assert delete.method == "DELETE" and delete.url.params["expense_id"] == f"eq.{E1}"
-    assert fake.body(2) == [{"expense_id": E1, "member_id": B}]
+    by_method = {r.method: r for r in fake.requests}
+    assert len(fake.requests) == 3
+    patch, delete, post = by_method["PATCH"], by_method["DELETE"], by_method["POST"]
+    assert patch.url.params["trip_id"] == f"eq.{TRIP_ID}"
+    assert json.loads(patch.content) == {"amount": 1, "paid_at": None}
+    assert delete.url.params["expense_id"] == f"eq.{E1}"
+    assert json.loads(post.content) == [{"expense_id": E1, "member_id": B}]
+    # 참여자는 지운 뒤에 넣는다(PATCH는 그와 동시에 갈 수 있다).
+    order = [r.method for r in fake.requests if r.method != "PATCH"]
+    assert order == ["DELETE", "POST"]
 
 
 def test_set_participant_join_ignores_duplicates_and_leave_deletes():

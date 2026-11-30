@@ -1,5 +1,6 @@
 """Supabase REST(PostgREST) 저장소. service role 키로 부른다."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
@@ -20,6 +21,10 @@ TRIP_SELECT = (
 class RepoError(Exception):
     """저장소 호출 실패. 메시지에는 상태 코드와 경로만 담는다."""
 
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class SupabaseRepo:
     def __init__(
@@ -36,6 +41,8 @@ class SupabaseRepo:
             timeout=timeout_s,
             transport=transport,
         )
+        # 서로 기다릴 필요가 없는 호출을 동시에 보낼 때 쓴다.
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="supabase")
 
     def _call(
         self,
@@ -54,7 +61,7 @@ class SupabaseRepo:
             raise RepoError(f"{type(exc).__name__} {method} {path}") from None
         if response.status_code >= 300:
             # 본문에는 입력 값이 실릴 수 있어 남기지 않는다.
-            raise RepoError(f"{response.status_code} {method} {path}")
+            raise RepoError(f"{response.status_code} {method} {path}", response.status_code)
         return response.json() if response.content else None
 
     def create_trip(self, trip: TripRow, members: list[MemberRow]) -> None:
@@ -76,7 +83,16 @@ class SupabaseRepo:
         return _state(rows[0])
 
     def add_expenses(self, expenses: list[ExpenseRow]) -> None:
-        """결제와 참여자를 넣는다. 참여자 넣기가 실패하면 결제도 지운다."""
+        """결제와 참여자를 SQL 함수 add_expenses로 한 번에 넣는다. 함수가 아직 없으면 두 번에 나눠 넣는다."""
+        rows = [{**_expense_json(e), "participant_ids": e.participant_ids} for e in expenses]
+        try:
+            self._call("POST", "/rpc/add_expenses", json={"rows": rows})
+        except RepoError as exc:
+            if exc.status_code != 404:
+                raise
+            self._add_expenses_in_two_calls(expenses)
+
+    def _add_expenses_in_two_calls(self, expenses: list[ExpenseRow]) -> None:
         self._call("POST", "/expenses", json=[_expense_json(e) for e in expenses])
         links = [{"expense_id": e.id, "member_id": m} for e in expenses for m in e.participant_ids]
         try:
@@ -91,15 +107,23 @@ class SupabaseRepo:
     ) -> None:
         """결제의 준 열만 바꾼다. 참여자는 지우고 다시 넣는다."""
         target = {"id": f"eq.{expense_id}", "trip_id": f"eq.{trip_id}"}
-        if fields:
-            self._call("PATCH", "/expenses", params=target, json=_encode(fields))
-        if participant_ids is not None:
-            self._call("DELETE", "/expense_participants", params={"expense_id": f"eq.{expense_id}"})
-            self._call(
-                "POST",
-                "/expense_participants",
-                json=[{"expense_id": expense_id, "member_id": m} for m in participant_ids],
-            )
+        # 결제 열 고치기와 참여자 바꾸기는 서로 기다릴 필요가 없어 동시에 보낸다.
+        patch = (
+            self._pool.submit(self._call, "PATCH", "/expenses", params=target, json=_encode(fields))
+            if fields
+            else None
+        )
+        try:
+            if participant_ids is not None:
+                self._call("DELETE", "/expense_participants", params={"expense_id": f"eq.{expense_id}"})
+                self._call(
+                    "POST",
+                    "/expense_participants",
+                    json=[{"expense_id": expense_id, "member_id": m} for m in participant_ids],
+                )
+        finally:
+            if patch is not None:
+                patch.result()
 
     def delete_expense(self, trip_id: str, expense_id: str) -> None:
         """결제를 지운다. 참여자는 외래 키로 함께 지워진다."""
@@ -146,6 +170,17 @@ class SupabaseRepo:
             params={"id": f"eq.{transfer_id}", "trip_id": f"eq.{trip_id}"},
             json={"sent_at": sent_at.isoformat() if sent_at else None},
         )
+
+    def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
+        """친구 토큰의 해시를 바꾼다."""
+        self._call("PATCH", "/trips", params={"id": f"eq.{trip_id}"}, json={"share_token_hash": share_token_hash})
+
+    def warm(self) -> None:
+        """시작할 때 연결(DNS, TLS)을 미리 열어 둔다. 실패해도 넘어간다."""
+        try:
+            self._call("GET", "/trips", params={"select": "id", "limit": "1"}, prefer="")
+        except RepoError:
+            pass
 
     def _try_delete(self, path: str, params: dict[str, str]) -> None:
         try:

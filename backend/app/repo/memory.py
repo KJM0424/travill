@@ -83,6 +83,11 @@ class MemoryRepo:
             self._transfers[trip_id] = []
             self._trips[trip_id].status = "open"
 
+    def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
+        """친구 토큰의 해시를 바꾼다."""
+        with self._lock:
+            self._trips[trip_id].share_token_hash = share_token_hash
+
     def set_sent(self, trip_id: str, transfer_id: str, sent_at: datetime | None) -> None:
         """송금 완료 시각을 적거나 지운다."""
         with self._lock:
