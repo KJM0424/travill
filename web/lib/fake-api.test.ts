@@ -24,7 +24,7 @@ async function fresh() {
 
 describe("fake api: 여행과 권한", () => {
   it("총무 토큰은 admin, 공유 토큰은 member예요", async () => {
-    const { trip_id, admin_token, share_token, view } = await fresh();
+    const { trip_id, share_token, view } = await fresh();
     expect(view.role).toBe("admin");
     expect(view.members.map((m) => m.name)).toEqual(["지원", "민수", "하늘"]);
     expect(view.trip.leader_member_id).toBe(view.members[0].id);
