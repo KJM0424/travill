@@ -116,6 +116,9 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 - `transfers[].message`도 받는 사람의 payout으로 만든다.
 - **잠금**: 계정에 묶인 일행의 payout은 그 계정 본인(Bearer)과 admin만 바꿀 수 있다. 그 밖의 member 권한 요청은 403 `PAYOUT_LOCKED`("본인만 바꿀 수 있어요."). 묶이지 않은 일행은 member도 바꿀 수 있다(공유 링크를 아는 사람이 남의 계좌를 바꿔 돈이 엉뚱한 곳으로 가지 않게).
 - **바뀜 알림**: 확정된 여행에서 member 권한(토큰이든 Bearer든, 본인 포함)으로 payout을 바꾸면, 그 사람에게 아직 보내지 않은 송금의 보내는 사람들과 주인에게 알림 `payout_changed`("{이름}님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요")를 만든다. 계정에 묶인 사람에게만, 자기 자신은 빼고, 응답 뒤 작업으로. `supabase/005_payout_changed.sql`로 알림 종류를 더한다.
+- **계좌번호만 있는 계좌 막기**: `account_number`가 있으면 `bank`와 `account_holder`도 있어야 한다. 없으면 422 `INVALID_REQUEST`("계좌번호를 적었다면 은행과 예금주도 적어 주세요."). 여행 만들기의 `payout`, `PATCH /api/trips/{id}/payout`, `PUT .../members/{id}/payout`, `PUT /api/me/payout` 모두 같다. `toss_id`만 있는 것과 완전히 비운 것(지우기)은 된다.
+- 검사 전에 저장된 불완전한 계좌도 내보낼 때 막는다. `transfers[].pay.copy_text`는 계좌번호가 있으면 은행이 없어도 넣는다(`"{계좌번호} {금액}원"`). "받을 계좌가 있다"(`GET /api/me/friends`의 `has_payout`, 계정의 기본 계좌를 일행에 복사할지, 여행 안의 저장을 기본 계좌에도 넣을지)는 **은행과 계좌번호가 모두 있거나 `toss_id`가 있을 때**다.
+- **`payout_changed`는 바뀐 경우만**: 확정된 여행에서 계좌를 처음 넣은 경우(이전 값이 비어 있음)는 알리지 않는다. 이전 값이 있고 은행이나 계좌번호가 달라졌을 때만 만든다(예금주나 토스 아이디만 바뀐 것은 알리지 않는다).
 - **updated_at**: payout을 저장할 때 jsonb 안에 `updated_at`(UTC ISO)을 넣는다. `members[].payout.updated_at`과 `transfers[].pay.updated_at`으로 그대로 내보낸다(예전 값에 없으면 `null`). 화면이 "계좌가 바뀜"을 보여 주는 데 쓴다.
 - DB: `members.payout jsonb null`, `profiles.payout jsonb null`. 기존 `trips.payout`은 총무 일행의 payout으로 옮긴다(여러 번 실행해도 같다). 004를 실행하지 않은 DB에서는 지금처럼 총무 계좌만 동작하고, 사람별 계좌 저장과 기본 계좌 저장만 503 `ACCOUNTS_NOT_READY`다(조회는 열이 없다는 오류를 받으면 한 단계 앞의 조회로 물러난다).
 
@@ -123,7 +126,7 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 
 - 친구는 요청·수락 없이, 이메일로 찾아 등록하면 서로 친구가 된다. 함께 갔던 사람(`GET /api/me/contacts`)은 그대로 따로 둔다.
 - `GET /api/me/friends` (Bearer) → `[{"user_id","display_name","email_hint","has_payout"}]` 이름순.
-- `POST /api/me/friends` `{"email"}` → 201 위 목록. 없는 계정 404 `USER_NOT_FOUND`("가입한 계정이 없어요. 가입한 이메일인지 확인해 주세요"), 자기 자신 409 `SELF_FRIEND`, 이미 친구면 200으로 목록만(알림 없음). 상대에게 알림 `friend_added`("{이름}님이 친구로 등록했어요", `trip_id` 없음). IP당 분당 10회(429 `RATE_LIMITED`).
+- `POST /api/me/friends` `{"email"}` → 201 위 목록. 없는 계정 404 `USER_NOT_FOUND`("가입한 계정이 없어요. 가입한 이메일인지 확인해 주세요"), 자기 자신 409 `SELF_FRIEND`, 이미 친구면 200으로 목록만(알림 없음). 화면은 201과 200으로 "친구로 등록했어요"와 "이미 친구예요"를 구분한다. 상대에게 알림 `friend_added`("{이름}님이 친구로 등록했어요", `trip_id` 없음). IP당 분당 10회(429 `RATE_LIMITED`).
 - `DELETE /api/me/friends/{user_id}` → 200 목록(양쪽에서 지운다).
 - `POST /api/trips`의 선택 필드 `member_users`: `{"일행 이름": "user_id"}`. Bearer가 있을 때만 쓴다. user_id는 내 친구이거나 함께 갔던 사람이어야 하고, 이름이 `members`에 없거나, 같은 user_id가 두 번이거나, 만든 사람 자신이거나 만든 사람의 일행(`me`, 없으면 총무) 이름이면 422 `INVALID_REQUEST`("입력을 확인해 주세요."). 만들 때 그 일행을 그 계정에 묶고, 일행의 계좌가 비어 있으면 계정의 기본 받을 계좌를 복사하고, `invited` 알림을 만든다. `me`와 함께 쓸 수 있다.
 - `GET /api/me`의 `user.payout`(5-1장)을 그대로 쓴다.

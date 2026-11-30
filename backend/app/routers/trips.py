@@ -83,9 +83,13 @@ def set_member_payout(
 ) -> TripView:
     """일행의 받을 계좌를 바꾼다. 계정에 묶인 일행은 본인과 총무만. 확정된 여행에서도 된다."""
     actor = access.user.id if access.user else None
+    member = next((m for m in access.state.members if m.id == member_id), None)
+    previous = service.member_payout(access.state, member) if member else None
     service.set_member_payout(access.repo, access.state, member_id, body, actor, access.role)
     if access.role == "member":
         background.add_task(
-            accounts.deliver, access.repo, accounts.payout_notifications(access.state, member_id, actor)
+            accounts.deliver,
+            access.repo,
+            accounts.payout_notifications(access.state, member_id, actor, previous),
         )
     return service.build_view(access.state, access.role, access.my_member_id)

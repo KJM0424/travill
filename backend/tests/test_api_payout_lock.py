@@ -77,10 +77,11 @@ def test_payout_changed_notifies_after_finalize(client, trip):
     # 다온을 계정에 묶어 보내는 사람이 알림을 받게 한다.
     client.post(f"/api/trips/{trip_id}/invites", headers=a, json={"member_id": ids["다온"], "email": "daon@example.com"})
     # 확정 전에는 알림이 없다.
-    client.put(url(trip_id, ids["나래"]), headers=b, json={"toss_id": "narae"})
+    client.put(url(trip_id, ids["나래"]), headers=b, json={"bank": "테스트은행", "account_number": "9999-11-000001", "account_holder": "이나래"})
     assert not [k for k in kinds(client, c) if k[0] == "payout_changed"]
     client.post(f"/api/trips/{trip_id}/finalize", headers=a)
-    client.put(url(trip_id, ids["나래"]), headers=b, json={"toss_id": "narae2"})
+    # 알림은 은행이나 계좌번호가 바뀔 때만 생긴다.
+    client.put(url(trip_id, ids["나래"]), headers=b, json={"bank": "테스트은행", "account_number": "9999-11-000002", "account_holder": "이나래"})
     message = "나래님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요"
     assert ("payout_changed", message) in kinds(client, c)  # 아직 안 보낸 사람
     assert ("payout_changed", message) in kinds(client, a)  # 주인(가람도 나래에게 보낸다)
@@ -90,7 +91,7 @@ def test_payout_changed_notifies_after_finalize(client, trip):
     t = next(t for t in view["transfers"] if t["from_member_id"] == ids["다온"])
     client.post(f"/api/trips/{trip_id}/transfers/{t['id']}/sent", headers=c, json={"sent": True})
     client.post("/api/me/notifications/read", headers=c)
-    client.put(url(trip_id, ids["나래"]), headers=b, json={"toss_id": "narae3"})
+    client.put(url(trip_id, ids["나래"]), headers=b, json={"bank": "테스트은행", "account_number": "9999-11-000003", "account_holder": "이나래"})
     unread = [n for n in client.get("/api/me/notifications", headers=c).json() if not n["read"]]
     assert not [n for n in unread if n["kind"] == "payout_changed"]
 
@@ -105,5 +106,7 @@ def test_admin_change_makes_no_notification(client, trip):
 def test_token_member_change_on_unlinked_notifies_owner(client, trip):
     trip_id, ids, a, b, c, share = trip
     client.post(f"/api/trips/{trip_id}/finalize", headers=a)
-    client.put(url(trip_id, ids["다온"]), headers=share, json={"toss_id": "daon"})
+    # 처음 넣은 계좌는 알리지 않고, 계좌번호를 바꾸면 알린다.
+    client.put(url(trip_id, ids["다온"]), headers=share, json={"bank": "테스트은행", "account_number": "9999-11-000004", "account_holder": "박다온"})
+    client.put(url(trip_id, ids["다온"]), headers=share, json={"bank": "테스트은행", "account_number": "9999-11-000005", "account_holder": "박다온"})
     assert ("payout_changed", "다온님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요") in kinds(client, a)
