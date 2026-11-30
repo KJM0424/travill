@@ -29,6 +29,7 @@ FFMPEG = "/opt/homebrew/bin/ffmpeg"
 SIZE = {"width": 430, "height": 932}
 PASSWORD = "demo-pass-2026"  # 지어낸 값
 STAMP = time.strftime("%H%M%S")
+ISSUES: list[str] = []
 
 # 장면 이름표. ffmpeg에 drawtext가 없어 화면 안에 작게 띄운다(캡처할 때는 숨긴다).
 LABEL_SCRIPT = """
@@ -98,8 +99,12 @@ async def new_person(browser, who: str) -> tuple[BrowserContext, Page]:
     await ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=WEB)
     await ctx.add_init_script(LABEL_SCRIPT)
     page = await ctx.new_page()
-    # 확정 취소 같은 확인 창은 받아들인다.
+    # 브라우저 기본 확인 창이 남아 있으면 받아들인다(지금 화면은 확인 시트를 쓴다).
     page.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+    # 실제 배포 화면에서 보이는 문제를 모은다(콘솔 오류와 경고, 실패한 요청, 400 이상 응답).
+    page.on("console", lambda m: ISSUES.append(f"[{who}] console {m.type}: {m.text[:160]}") if m.type in ("error", "warning") else None)
+    page.on("requestfailed", lambda r: ISSUES.append(f"[{who}] 요청 실패 {r.method} {r.url.split('#')[0][:100]} {r.failure}"))
+    page.on("response", lambda r: ISSUES.append(f"[{who}] 응답 {r.status} {r.request.method} {r.url.split('#')[0][:100]}") if r.status >= 400 else None)
     rec.t0[who] = time.monotonic()
     return ctx, page
 
@@ -214,6 +219,14 @@ async def run() -> None:
             sheet = admin.get_by_role("dialog")
             await sheet.wait_for()
             await pause(1)
+            # AI 메모는 결제 행에서는 개수만, 시트에서는 접혀 있다. 한 번 펼쳐 보인다.
+            memo = sheet.locator("details summary")
+            if await memo.count():
+                await memo.first.scroll_into_view_if_needed()
+                await memo.first.click()
+                await pause(2.5)
+                await sheet.locator("fieldset", has_text="결제한 사람").first.scroll_into_view_if_needed()
+                await pause(0.5)
             await sheet.locator("fieldset", has_text="결제한 사람").get_by_role("button", name="민수").filter(visible=True).click()
             await pause(1)
             await sheet.get_by_role("button", name="저장").filter(visible=True).click()
@@ -278,6 +291,10 @@ async def run() -> None:
             await admin.get_by_role("tab", name="정산").filter(visible=True).click()
             await pause(2)
             await admin.get_by_role("button", name="정산 확정하기").filter(visible=True).click()
+            confirm = admin.get_by_role("dialog").filter(visible=True)
+            await confirm.wait_for()
+            await pause(2)
+            await confirm.get_by_role("button", name="확정하기").click()
             await admin.get_by_text("건 중 0건 완료").filter(visible=True).wait_for(timeout=30000)
             await pause(1.5)
             await shot(admin, "07-settle.png")
@@ -328,6 +345,8 @@ async def run() -> None:
             rec.start("admin", "방어: 영수증이 아닌 사진")
             await label(admin, "방어: 영수증이 아닌 사진")
             await admin.get_by_role("button", name="확정 취소").filter(visible=True).click()
+            await admin.get_by_role("dialog").filter(visible=True).get_by_role("button", name="확정 취소").click()
+            await admin.get_by_text("확정을 취소했어요").filter(visible=True).wait_for(timeout=30000)
             await admin.get_by_role("tab", name="결제 내역").filter(visible=True).click()
             await pause(1)
             await admin.locator("input[type=file][multiple]").set_input_files(str(NOT_RECEIPT))
@@ -343,6 +362,7 @@ async def run() -> None:
             await label(wrong, "방어: 틀린 링크")
             rec.start("wrong", "방어: 틀린 링크")
             await wrong.get_by_text("여행을 찾을 수 없어요").filter(visible=True).wait_for(timeout=60000)
+            await wrong.get_by_role("link", name="처음으로").filter(visible=True).wait_for()
             await pause(3)
             await shot(wrong, "11-defense-wrong-link.png")
             rec.stop("wrong")
@@ -357,6 +377,9 @@ async def run() -> None:
                 await CURRENT.screenshot(path=str(TMP / "fail.png"))
             raise
     stitch(videos)
+    print("본 문제:")
+    for line in dict.fromkeys(ISSUES):
+        print(" ", line)
 
 
 def stitch(videos: dict[str, str]) -> None:
