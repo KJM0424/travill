@@ -119,13 +119,17 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
         ) : (
           <ul className="mt-2">
             {view.transfers.map((t, i) => (
-              <li key={t.id ?? i} className="flex min-h-16 items-start justify-between gap-4 border-b border-line py-3">
-                <div className="min-w-0">
-                  <p className="text-[17px] font-semibold">
+              <li key={t.id ?? i} className="border-b border-line py-3">
+                <div className="flex min-h-11 items-center justify-between gap-4">
+                  <p className="min-w-0 text-[17px] font-semibold">
                     {name.get(t.from_member_id)} <span className="font-normal text-ink-3">→</span> {name.get(t.to_member_id)}
                   </p>
-                  {finalized && t.id && (
-                    <div className="mt-0.5 flex items-center gap-2">
+                  <p className="shrink-0 text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
+                </div>
+                {finalized && t.id && (
+                  // 완료 표시(왼쪽)와 알리기(오른쪽)를 떨어뜨려 잘못 누르지 않게 한다.
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <div className="flex items-center gap-2 whitespace-nowrap">
                       <Tag tone={t.sent_at ? "ok" : "info"}>{t.sent_at ? "보냈어요" : "기다리는 중"}</Tag>
                       <button
                         type="button"
@@ -138,41 +142,36 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                         {t.sent_at ? "표시 지우기" : "완료로 표시"}
                       </button>
                     </div>
-                  )}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <p className="text-[20px] font-bold tabular-nums">{won(t.amount)}</p>
-                  {finalized &&
-                    t.id &&
-                    !t.sent_at &&
-                    (linked.has(t.from_member_id) ? (
-                      <div className="flex items-center gap-1">
+                    {!t.sent_at &&
+                      (linked.has(t.from_member_id) ? (
+                        <div className="ml-auto flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => askByMessage(t)}
+                            className="min-h-11 px-2 text-[13px] text-ink-2 underline underline-offset-2"
+                          >
+                            메시지로
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
+                            onClick={() => remind(t.id!)}
+                            className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                          >
+                            {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => askByMessage(t)}
-                          className="min-h-11 px-2 text-[13px] text-ink-2 underline underline-offset-2"
+                          className="ml-auto min-h-11 whitespace-nowrap rounded-lg border border-line px-3 text-[14px] font-semibold text-accent"
                         >
-                          메시지로
+                          카톡으로 요청
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
-                          onClick={() => remind(t.id!)}
-                          className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
-                        >
-                          {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => askByMessage(t)}
-                        className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent"
-                      >
-                        카톡으로 요청
-                      </button>
-                    ))}
-                </div>
+                      ))}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
