@@ -11,6 +11,7 @@ import {
   type ExpensePatch,
   type AppNotification,
   type Contact,
+  type Friend,
   type Me,
   type Member,
   type MyTrip,
@@ -80,6 +81,8 @@ interface Db {
   access?: Record<string, string>;
   refresh?: Record<string, string>;
   notifications?: StoredNotification[];
+  /** [user_id, friend_user_id] 양쪽으로 저장한다. */
+  friends?: [string, string][];
 }
 
 export interface Store {
@@ -409,6 +412,22 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
   const reminded = new Map<string, number>();
 
+  function friendIds(uid: string): string[] {
+    return (store.load().friends ?? []).filter(([a]) => a === uid).map(([, b]) => b);
+  }
+
+  function friendList(uid: string): Friend[] {
+    const db = store.load();
+    return friendIds(uid)
+      .map((id) => db.users?.[id])
+      .filter((u): u is StoredUser => Boolean(u))
+      .map((u) => {
+        const [local, domain] = u.email.split("@");
+        return { user_id: u.id, display_name: u.display_name, email_hint: `${local.slice(0, 2)}***@${domain}`, has_payout: Boolean(u.payout) };
+      })
+      .sort((a, b) => a.display_name.localeCompare(b.display_name, "ko"));
+  }
+
   /** 계정이 일행에 묶일 때, 그 일행의 계좌가 비어 있으면 계정의 기본 계좌를 복사한다. */
   function withDefaultPayout(trip: StoredTrip, memberId: string, uid: string): StoredTrip {
     const fallback = store.load().users?.[uid]?.payout;
@@ -458,8 +477,25 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
         const mine = trip.members.find((m) => m.name === body.me?.trim())?.id ?? trip.leader_member_id;
         trip.members = trip.members.map((m) => (m.id === mine ? { ...m, user_id: uid } : m));
         Object.assign(trip, withDefaultPayout(trip, mine, uid));
+        // 친구나 함께 갔던 사람으로 고른 일행은 만들 때 그 계정에 묶는다.
+        const picked = Object.entries(body.member_users ?? {});
+        if (picked.length) {
+          const allowed = new Set([...(await contactsOf(uid)).map((c) => c.user_id), ...friendIds(uid)]);
+          const ids = picked.map(([, id]) => id);
+          if (new Set(ids).size !== ids.length) fail(422, "INVALID_REQUEST", INVALID);
+          for (const [memberName, userId] of picked) {
+            const member = trip.members.find((m) => m.name === memberName.trim());
+            if (!member || !allowed.has(userId) || member.user_id) fail(422, "INVALID_REQUEST", INVALID);
+            trip.members = trip.members.map((m) => (m.id === member.id ? { ...m, user_id: userId } : m));
+            Object.assign(trip, withDefaultPayout(trip, member.id, userId));
+          }
+        }
       }
       save(store.load(), trip);
+      if (uid && body.member_users) {
+        const inviter = trip.members.find((m) => m.user_id === uid)?.name ?? "총무";
+        notify(trip, Object.values(body.member_users), "invited", `${inviter}님이 '${trip.name}' 정산에 초대했어요`, uid);
+      }
       return res;
     },
 
@@ -760,6 +796,49 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
       const inviter = trip.members.find((m) => m.id === trip.leader_member_id)?.name ?? "총무";
       notify(next, [user.id], "invited", `${inviter}님이 '${trip.name}' 정산에 초대했어요`, uid);
       return view(next, role, uid);
+    },
+
+    async friends() {
+      return friendList(await requireUser());
+    },
+
+    async addFriend(email) {
+      const uid = await requireUser();
+      const db = store.load();
+      const target = Object.values(db.users ?? {}).find((u) => u.email === email.trim().toLowerCase());
+      if (!target) fail(404, "USER_NOT_FOUND", "가입한 계정이 없어요. 가입한 이메일인지 확인해 주세요");
+      if (target.id === uid) fail(409, "SELF_FRIEND", "내 이메일이에요. 친구의 이메일을 적어 주세요.");
+      if (friendIds(uid).includes(target.id)) return friendList(uid);
+      store.save({ ...db, friends: [...(db.friends ?? []), [uid, target.id], [target.id, uid]] });
+      const now = new Date().toISOString().slice(0, 19);
+      const after = store.load();
+      store.save({
+        ...after,
+        notifications: [
+          {
+            id: crypto.randomUUID(),
+            user_id: target.id,
+            kind: "friend_added",
+            trip_id: null,
+            trip_name: null,
+            message: `${db.users?.[uid]?.display_name ?? ""}님이 친구로 등록했어요`,
+            created_at: now,
+            read_at: null,
+          },
+          ...(after.notifications ?? []),
+        ],
+      });
+      return friendList(uid);
+    },
+
+    async removeFriend(userId) {
+      const uid = await requireUser();
+      const db = store.load();
+      store.save({
+        ...db,
+        friends: (db.friends ?? []).filter(([a, b]) => !((a === uid && b === userId) || (a === userId && b === uid))),
+      });
+      return friendList(uid);
     },
 
     async contacts() {
