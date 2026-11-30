@@ -15,7 +15,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import Settings, get_settings
 from app.errors import AppError
 from app.repo.base import TripRepo
-from app.routers import expenses, receipts, transfers, trips
+from app.accounts_service import RemindLimiter
+from app.identity import AuthProvider, MemoryAuth, MinuteLimiter, SupabaseAuth
+from app.repo.base import AccountsNotReady
+from app.routers import accounts, expenses, receipts, transfers, trips
 from app.warmup import warm_up
 
 logger = logging.getLogger("travill")
@@ -47,7 +50,16 @@ def build_repo(settings: Settings) -> TripRepo:
     )
 
 
-def create_app(settings: Settings | None = None, repo: TripRepo | None = None) -> FastAPI:
+def build_auth(settings: Settings) -> AuthProvider:
+    """설정에 맞는 인증 구현."""
+    if settings.repo == "memory":
+        return MemoryAuth()
+    return SupabaseAuth(settings.supabase_url, settings.supabase_service_role_key, timeout_s=settings.supabase_timeout_s)
+
+
+def create_app(
+    settings: Settings | None = None, repo: TripRepo | None = None, auth: AuthProvider | None = None
+) -> FastAPI:
     """FastAPI 앱을 만든다. 필요한 환경 변수가 비면 이름만 담아 실패한다."""
     settings = settings or get_settings()
     missing = settings.missing_required()
@@ -64,6 +76,9 @@ def create_app(settings: Settings | None = None, repo: TripRepo | None = None) -
     app = FastAPI(title="Travill API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.repo = repo
+    app.state.auth = auth or build_auth(settings)
+    app.state.auth_limiter = MinuteLimiter(10)
+    app.state.remind_limiter = RemindLimiter()
 
     # 나중에 더한 미들웨어가 바깥에 선다. CORS를 먼저 더해 request_id가 CORS 응답에도 붙게 한다.
     app.add_middleware(
@@ -86,6 +101,10 @@ def create_app(settings: Settings | None = None, repo: TripRepo | None = None) -
         response.headers["x-request-id"] = rid
         return response
 
+    @app.exception_handler(AccountsNotReady)
+    async def accounts_not_ready(_: Request, __: AccountsNotReady) -> JSONResponse:
+        return _error(503, "ACCOUNTS_NOT_READY", "계정 기능을 준비하고 있어요. 링크로는 계속 쓸 수 있어요.")
+
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError) -> JSONResponse:
         return _error(exc.status_code, exc.error_code, exc.message)
@@ -106,7 +125,7 @@ def create_app(settings: Settings | None = None, repo: TripRepo | None = None) -
     def health() -> dict[str, str]:
         return {"status": "ok", "recognizer": settings.recognizer, "prompt_version": settings.prompt_version}
 
-    for module in (trips, expenses, transfers, receipts):
+    for module in (trips, expenses, transfers, receipts, accounts):
         app.include_router(module.router, prefix="/api")
     return app
 
