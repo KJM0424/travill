@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { ApiError, getApi } from "@/lib/api";
 import { BANKS } from "@/lib/banks";
 import { tripPath } from "@/lib/link";
@@ -21,15 +21,22 @@ function daysAgo(n: number): string {
   return isoDate(d);
 }
 
+const noSubscribe = () => () => {};
+// 오늘 날짜는 브라우저에서만 읽는다(빌드 때 미리 그리는 화면에는 넣지 않는다).
+const todaySnapshot = () => daysAgo(0);
+
 type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account", string>>;
 
 export default function NewTrip() {
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  // 여행을 다녀와서 정산하는 경우가 많아 2박 3일 전부터 오늘까지를 기본으로 둔다.
-  const [start, setStart] = useState(() => daysAgo(2));
-  const [end, setEnd] = useState(() => daysAgo(0));
+  // 여행을 다녀와서 정산하는 경우가 많아 이틀 전부터 오늘까지를 기본으로 둔다.
+  const today = useSyncExternalStore(noSubscribe, todaySnapshot, () => "");
+  const [startInput, setStart] = useState<string | null>(null);
+  const [endInput, setEnd] = useState<string | null>(null);
+  const start = startInput ?? (today ? daysAgo(2) : "");
+  const end = endInput ?? today;
   const [members, setMembers] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [leader, setLeader] = useState("");
