@@ -21,7 +21,7 @@ export default function Home() {
   const router = useRouter();
   const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
   const trips = useMemo(() => savedTrips(raw), [raw]);
-  const { session, me, reload } = useMe();
+  const { session, me } = useMe();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +50,7 @@ export default function Home() {
         <p className="text-[15px] font-bold text-accent">Travill</p>
         <AccountBadge />
       </div>
-      {session && <MyHome me={me} onRead={reload} />}
+      {session && <MyHome me={me} />}
 
       <h1 className={`${session ? "mt-12 text-[19px]" : "mt-8 text-[24px]"} font-bold leading-[1.4]`}>
         여행에서 쓴 돈, 영수증만 올리면 누가 얼마 보낼지 정리해 드려요

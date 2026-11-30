@@ -6,6 +6,12 @@ import { getSession, subscribeSession } from "./session";
 
 const RETURN_KEY = "travill.after-login";
 const ME_REFRESH_MS = 30_000;
+const ME_CHANGED = "travill-me-changed";
+
+/** 알림을 읽음으로 바꾼 것처럼 Me가 바뀌었을 때 다른 화면(머리말 개수)도 다시 받게 한다. */
+export function notifyMeChanged(): void {
+  window.dispatchEvent(new Event(ME_CHANGED));
+}
 
 /** 로그인 세션. 서버 렌더에서는 null. */
 export function useSession() {
@@ -34,10 +40,12 @@ export function useMe() {
     tick();
     const timer = setInterval(tick, ME_REFRESH_MS);
     window.addEventListener("focus", tick);
+    window.addEventListener(ME_CHANGED, tick);
     return () => {
       live = false;
       clearInterval(timer);
       window.removeEventListener("focus", tick);
+      window.removeEventListener(ME_CHANGED, tick);
     };
   }, [session, load]);
   return { me: session ? me : null, session, reload: load };

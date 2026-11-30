@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { getApi, type AppNotification, type Me } from "@/lib/api";
 import { dateRange, won } from "@/lib/format";
+import { notifyMeChanged } from "@/lib/account";
 import { Empty, Skeleton } from "./ui";
 
 function tripState(t: Me["trips"][number]): { text: string; tone: string } {
   if (t.status === "finalized") {
     if (t.pending_transfers > 0) return { text: `보낼 돈 ${t.pending_transfers}건 남음`, tone: "text-bad" };
+    if (t.diff > 0) return { text: `받을 돈 ${won(t.diff)}`, tone: "text-accent" };
     return { text: "정산 끝", tone: "text-ok" };
   }
   if (t.diff > 0) return { text: `받을 돈 ${won(t.diff)}`, tone: "text-accent" };
@@ -27,14 +29,20 @@ function timeAgo(iso: string): string {
 }
 
 /** 로그인한 사람의 첫 화면 윗부분: 내 여행과 알림. */
-export default function MyHome({ me, onRead }: { me: Me | null; onRead: () => void }) {
+export default function MyHome({ me }: { me: Me | null }) {
   const [notes, setNotes] = useState<AppNotification[] | null>(null);
   const unread = me?.unread ?? 0;
   const lastUnread = useRef(-1);
+  // 방금 우리가 읽음으로 바꿔 개수가 0이 된 것이면 목록을 다시 받지 않는다(굵은 표시를 이번에는 남긴다).
+  const justRead = useRef(false);
 
   useEffect(() => {
     if (!me || lastUnread.current === unread) return;
     lastUnread.current = unread;
+    if (justRead.current && unread === 0) {
+      justRead.current = false;
+      return;
+    }
     let live = true;
     (async () => {
       try {
@@ -45,7 +53,8 @@ export default function MyHome({ me, onRead }: { me: Me | null; onRead: () => vo
         // 목록을 보여 줬으므로 읽음으로 바꾼다. 화면의 굵은 표시는 이번에는 그대로 둔다.
         if (list.some((n) => !n.read)) {
           await api.readNotifications();
-          onRead();
+          justRead.current = true;
+          notifyMeChanged();
         }
       } catch {
         if (live) setNotes((prev) => prev ?? []);
@@ -54,7 +63,7 @@ export default function MyHome({ me, onRead }: { me: Me | null; onRead: () => vo
     return () => {
       live = false;
     };
-  }, [me, unread, onRead]);
+  }, [me, unread]);
 
   return (
     <>

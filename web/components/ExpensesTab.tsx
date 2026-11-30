@@ -225,19 +225,19 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
           ) : (
             <div className="flex gap-2">
               {touch && (
-                <Button className="flex-1" disabled={view.trip.is_demo} onClick={() => cameraInput.current?.click()}>
+                <Button className="flex-1 whitespace-nowrap px-3 text-[15px]" disabled={view.trip.is_demo} onClick={() => cameraInput.current?.click()}>
                   카메라로 찍기
                 </Button>
               )}
               <Button
                 variant={touch ? "secondary" : "primary"}
-                className="flex-1"
+                className={touch ? "flex-1 whitespace-nowrap px-3 text-[15px]" : "flex-1"}
                 disabled={view.trip.is_demo}
                 onClick={() => fileInput.current?.click()}
               >
                 {touch ? "사진 고르기" : "영수증 올리기"}
               </Button>
-              <Button variant="secondary" className="shrink-0 px-3" onClick={() => setEditing({ mode: "add" })}>
+              <Button variant="secondary" className="shrink-0 whitespace-nowrap px-3 text-[15px]" onClick={() => setEditing({ mode: "add" })}>
                 직접 추가
               </Button>
             </div>
