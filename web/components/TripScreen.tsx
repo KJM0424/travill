@@ -8,6 +8,7 @@ import { migrateLegacyUrl, readToken } from "@/lib/link";
 import { dateRange } from "@/lib/format";
 import { ErrorBox, Loading, useToast, type ToastAction } from "./ui";
 import AdminView from "./AdminView";
+import AccountBadge from "./AccountBadge";
 import MemberView from "./MemberView";
 
 export interface TripCtx {
@@ -188,9 +189,12 @@ export default function TripScreen() {
   return (
     <>
       <header className="px-5 pt-3">
-        <Link href="/" className="-ml-2 inline-flex min-h-11 items-center px-2 text-[15px] font-bold text-accent">
-          Travill
-        </Link>
+        <div className="flex items-center justify-between">
+          <Link href="/" className="-ml-2 inline-flex min-h-11 items-center px-2 text-[15px] font-bold text-accent">
+            Travill
+          </Link>
+          <AccountBadge />
+        </div>
         <div className="mt-2 flex items-start justify-between gap-3">
           <h1 className="text-[22px] font-bold leading-snug">{view.trip.name}</h1>
           {view.trip.status === "finalized" && (

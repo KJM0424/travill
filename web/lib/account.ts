@@ -1,0 +1,65 @@
+"use client";
+
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { getApi, type Me } from "./api";
+import { getSession, subscribeSession } from "./session";
+
+const RETURN_KEY = "travill.after-login";
+const ME_REFRESH_MS = 30_000;
+
+/** 로그인 세션. 서버 렌더에서는 null. */
+export function useSession() {
+  return useSyncExternalStore(subscribeSession, getSession, () => null);
+}
+
+/** 로그인한 동안 GET /api/me를 30초마다 다시 받는다. */
+export function useMe() {
+  const session = useSession();
+  const [me, setMe] = useState<Me | null>(null);
+  const load = useCallback(async () => {
+    if (!getSession()) return;
+    try {
+      const api = await getApi();
+      setMe(await api.me());
+    } catch {
+      // 다음 차례에 다시 받는다. 세션이 끝났으면 api가 로그아웃 상태로 돌린다.
+    }
+  }, []);
+  useEffect(() => {
+    if (!session) return;
+    let live = true;
+    const tick = () => {
+      if (live && document.visibilityState === "visible") load();
+    };
+    tick();
+    const timer = setInterval(tick, ME_REFRESH_MS);
+    window.addEventListener("focus", tick);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, [session, load]);
+  return { me: session ? me : null, session, reload: load };
+}
+
+/** 로그인 뒤 돌아올 주소(토큰이 든 #k= 포함)를 탭 안에만 기억한다. 서버로 보내지 않는다. */
+export function rememberReturn(): void {
+  try {
+    window.sessionStorage.setItem(RETURN_KEY, window.location.pathname + window.location.hash);
+  } catch {
+    // 기억하지 못하면 첫 화면으로 돌아간다.
+  }
+}
+
+/** 로그인 뒤 갈 주소. 한 번 읽으면 지운다. */
+export function takeReturn(): string {
+  try {
+    const path = window.sessionStorage.getItem(RETURN_KEY);
+    window.sessionStorage.removeItem(RETURN_KEY);
+    if (path && path.startsWith("/") && !path.startsWith("//")) return path;
+  } catch {
+    // 아래로
+  }
+  return "/";
+}

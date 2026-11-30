@@ -7,6 +7,7 @@ import { ApiError, getApi, isFakeApi } from "@/lib/api";
 import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
 import { BottomBar, Button, ErrorBox } from "@/components/ui";
+import AccountBadge from "@/components/AccountBadge";
 
 const STEPS = [
   ["영수증 올리기", "총무가 사진을 올리면 AI가 가게, 시각, 금액을 읽어요."],
@@ -41,8 +42,11 @@ export default function Home() {
   }
 
   return (
-    <main className="px-5 pt-14">
-      <p className="text-[15px] font-bold text-accent">Travill</p>
+    <main className="px-5 pt-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[15px] font-bold text-accent">Travill</p>
+        <AccountBadge />
+      </div>
       <h1 className="mt-3 text-[24px] font-bold leading-[1.4]">
         여행에서 쓴 돈, 영수증만 올리면 누가 얼마 보낼지 정리해 드려요
       </h1>
