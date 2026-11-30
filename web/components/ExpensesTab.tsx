@@ -85,7 +85,9 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
           <div className="flex items-center justify-between gap-3">
             <p className="font-semibold">
               {uploading
-                ? `영수증을 읽고 있어요. ${left}장 남았어요`
+                ? left > 0
+                  ? `영수증을 읽고 있어요. ${left}장 남았어요`
+                  : "거의 다 됐어요"
                 : failed
                   ? `${uploads.length}장 중 ${read}장을 읽었어요`
                   : `${read}장을 모두 읽었어요`}
@@ -99,8 +101,8 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
           {uploading && <p className="text-[14px] text-ink-3">한 장에 10~20초쯤 걸려요. 다 읽은 결제는 아래 목록에 바로 나타나요.</p>}
           <ul className="mt-2">
             {uploads.map((u) => (
-              <li key={u.key} className="flex items-start justify-between gap-3 border-t border-line py-2.5 text-[15px] first:border-t-0">
-                <span className="min-w-0 truncate text-ink-2">{u.name}</span>
+              <li key={u.key} className="flex flex-wrap items-start justify-between gap-x-3 border-t border-line py-2.5 text-[15px] first:border-t-0">
+                <span className="min-w-0 flex-1 truncate text-ink-2">{u.name}</span>
                 <span className="flex shrink-0 items-center gap-1.5 text-right">
                   {u.status === "waiting" && <span className="text-ink-3">기다리는 중</span>}
                   {u.status === "reading" && (
@@ -112,21 +114,21 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
                   {u.status === "done" && <span className="text-ok">다 읽었어요</span>}
                   {u.status === "failed" && <span className="text-bad">읽지 못했어요</span>}
                 </span>
+                {u.status === "failed" && (
+                  <div className="mt-1 w-full rounded-lg bg-bad-soft px-3 py-2 text-[14px] text-bad">
+                    <p>{u.message}</p>
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ mode: "add" })}
+                      className="-ml-1 min-h-11 px-1 font-semibold underline underline-offset-2"
+                    >
+                      직접 입력하기
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
-          {uploads
-            .filter((u) => u.status === "failed")
-            .map((u) => (
-              <div key={u.key} className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-[14px] text-bad">
-                <p>
-                  <span className="font-semibold">{u.name}</span>: {u.message}
-                </p>
-                <button type="button" onClick={() => setEditing({ mode: "add" })} className="-ml-1 min-h-11 px-1 font-semibold underline underline-offset-2">
-                  직접 입력하기
-                </button>
-              </div>
-            ))}
         </section>
       )}
 
@@ -185,7 +187,7 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
               disabled={view.trip.is_demo}
               onClick={() => fileInput.current?.click()}
             >
-              {uploading ? `읽는 중, ${left}장 남음` : "영수증 올리기"}
+              {uploading ? (left > 0 ? `읽는 중, ${left}장 남음` : "정리하는 중") : "영수증 올리기"}
             </Button>
             <Button variant="secondary" className="shrink-0" onClick={() => setEditing({ mode: "add" })}>
               직접 추가

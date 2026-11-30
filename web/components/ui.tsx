@@ -211,7 +211,7 @@ export function Field({
 }
 
 export const inputClass =
-  "block min-h-12 w-full rounded-xl border border-line bg-bg px-3.5 text-[16px] text-ink outline-none placeholder:text-[#9aa1ab] focus:border-accent aria-[invalid=true]:border-bad";
+  "block min-h-12 w-full rounded-xl border border-line bg-bg px-3.5 text-[16px] text-ink outline-none placeholder:text-[#9aa1ab] focus:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20 aria-[invalid=true]:border-bad";
 
 /** 눌러서 켜고 끄는 이름 칩. */
 export function Chip({
