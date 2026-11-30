@@ -5,6 +5,7 @@ import { ApiError, getApi, type Category, type Expense } from "@/lib/api";
 import { CATEGORY_LABEL, dayLabel, timeLabel, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
 import { useIsTouch } from "@/lib/device";
+import { OUTSIDE_TRIP_WARNING, splitWarnings } from "@/lib/warnings";
 import { BottomBar, Button, Chip, Empty, Field, inputClass, Notice, Sheet, Spinner, Tag } from "./ui";
 
 const UPLOAD_CONCURRENCY = 3;
@@ -269,8 +270,10 @@ function ExpenseRow({
   const { view } = ctx;
   const payer = view.members.find((m) => m.id === e.payer_member_id)?.name ?? "";
   const everyone = e.participant_ids.length === view.members.length;
-  const outside = e.warnings.some((w) => w.includes("기간 밖"));
-  const otherWarnings = e.warnings.filter((w) => !w.includes("기간 밖"));
+  // 서버가 만든 경고만 행에 보이고, AI 메모는 개수만 작게 보인다(내용은 편집 시트에서).
+  const { server, notes } = splitWarnings(e.warnings);
+  const outside = server.includes(OUTSIDE_TRIP_WARNING);
+  const otherWarnings = server.filter((w) => w !== OUTSIDE_TRIP_WARNING);
   const body = (
     <>
       <div className="min-w-0 flex-1">
@@ -279,8 +282,8 @@ function ExpenseRow({
           {payer} 결제, {everyone ? "모두" : `${e.participant_ids.length}명`}
           {timeLabel(e.paid_at, e.time_known) && <span className="tabular-nums">, {timeLabel(e.paid_at, e.time_known)}</span>}
         </p>
-        {(e.excluded || duplicate || outside || otherWarnings.length > 0) && (
-          <div className="mt-1 flex flex-wrap gap-1">
+        {(e.excluded || duplicate || outside || otherWarnings.length > 0 || notes.length > 0) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
             {e.excluded && <Tag>정산에서 뺌</Tag>}
             {duplicate && <Tag tone="warn">중복 의심</Tag>}
             {outside && <Tag tone="warn">여행 기간 밖</Tag>}
@@ -289,6 +292,7 @@ function ExpenseRow({
                 {w}
               </span>
             ))}
+            {notes.length > 0 && <span className="text-[13px] text-ink-3">AI 메모 {notes.length}</span>}
           </div>
         )}
       </div>
@@ -429,13 +433,7 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
             ))}
           </select>
         </Field>
-        {expense && expense.warnings.length > 0 && (
-          <Notice tone="warn">
-            {expense.warnings.map((w, i) => (
-              <p key={i}>{w}</p>
-            ))}
-          </Notice>
-        )}
+        {expense && <WarningsInSheet warnings={expense.warnings} />}
         {expense && (
           <div className="flex gap-2 border-t border-line pt-4">
             <Button
@@ -467,5 +465,37 @@ function ExpenseSheet({ ctx, expense, onClose }: { ctx: TripCtx; expense?: Expen
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** 편집 시트의 경고: 서버 경고는 경고색으로, AI 메모는 접힌 회색 목록으로. */
+function WarningsInSheet({ warnings }: { warnings: string[] }) {
+  const { server, notes } = splitWarnings(warnings);
+  return (
+    <>
+      {server.length > 0 && (
+        <Notice tone="warn">
+          {server.map((w, i) => (
+            <p key={i}>{w}</p>
+          ))}
+        </Notice>
+      )}
+      {notes.length > 0 && (
+        <details className="group rounded-xl bg-surface px-4">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-[15px] text-ink-2">
+            AI가 남긴 메모 {notes.length}개
+            <span className="text-[14px] text-accent group-open:hidden">펼치기</span>
+            <span className="hidden text-[14px] text-accent group-open:inline">접기</span>
+          </summary>
+          <ul className="list-disc pb-3 pl-5 text-[14px] text-ink-2">
+            {notes.map((w, i) => (
+              <li key={i} className="mt-1">
+                {w}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }
