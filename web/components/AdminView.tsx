@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { findSavedTrip, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
 import { ApiError, getApi, type Contact, type InviteTarget, type Payout } from "@/lib/api";
 import { useSession } from "@/lib/account";
@@ -22,28 +22,68 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
+function tabFromUrl(): Tab {
+  const value = new URLSearchParams(window.location.search).get("tab");
+  return TABS.some((t) => t.key === value) ? (value as Tab) : "expenses";
+}
+
+/** 보던 탭을 주소의 ?tab=에 넣는다. 토큰이 든 #k= 프래그먼트는 그대로 둔다. */
+function writeTabToUrl(tab: Tab) {
+  const url = new URL(window.location.href);
+  if (tab === "expenses") url.searchParams.delete("tab");
+  else url.searchParams.set("tab", tab);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
 export default function AdminView({ ctx }: { ctx: TripCtx }) {
-  const [tab, setTab] = useState<Tab>("expenses");
+  // 총무 화면은 브라우저에서만 그려진다(토큰을 읽은 뒤). 새로고침해도 보던 탭을 연다.
+  const [tab, setTabState] = useState<Tab>(tabFromUrl);
+  const refs = useRef<Record<Tab, HTMLButtonElement | null>>({ expenses: null, settle: null, share: null });
+
+  function setTab(next: Tab, focus = false) {
+    setTabState(next);
+    writeTabToUrl(next);
+    if (focus) refs.current[next]?.focus();
+  }
+
+  // WAI-ARIA 탭: 왼쪽·오른쪽 화살표로 옮기고 Home/End로 처음과 끝으로 간다.
+  function onKeyDown(e: React.KeyboardEvent) {
+    const i = TABS.findIndex((t) => t.key === tab);
+    const keys: Record<string, number> = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 };
+    if (!(e.key in keys)) return;
+    e.preventDefault();
+    const n = (keys[e.key] + TABS.length) % TABS.length;
+    setTab(TABS[n].key, true);
+  }
+
   return (
     <>
-      <nav role="tablist" aria-label="총무 메뉴" className="sticky top-0 z-10 mt-4 flex border-b border-line bg-bg px-2">
+      <nav role="tablist" aria-label="총무 메뉴" onKeyDown={onKeyDown} className="sticky top-0 z-10 mt-4 flex border-b border-line bg-bg px-2">
         {TABS.map((t) => (
           <button
             key={t.key}
+            ref={(el) => {
+              refs.current[t.key] = el;
+            }}
+            id={`tab-${t.key}`}
             role="tab"
             type="button"
             aria-selected={tab === t.key}
+            aria-controls={`panel-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
             onClick={() => setTab(t.key)}
-            className={`relative min-h-12 flex-1 text-[16px] font-semibold ${tab === t.key ? "text-ink" : "text-ink-3"}`}
+            className={`relative min-h-12 flex-1 text-[16px] font-semibold ${tab === t.key ? "text-ink" : "text-ink-2"}`}
           >
             {t.label}
             {tab === t.key && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-ink" />}
           </button>
         ))}
       </nav>
-      {tab === "expenses" && <ExpensesTab ctx={ctx} />}
-      {tab === "settle" && <SettleTab ctx={ctx} />}
-      {tab === "share" && <ShareTab ctx={ctx} />}
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === "expenses" && <ExpensesTab ctx={ctx} />}
+        {tab === "settle" && <SettleTab ctx={ctx} />}
+        {tab === "share" && <ShareTab ctx={ctx} />}
+      </div>
     </>
   );
 }
