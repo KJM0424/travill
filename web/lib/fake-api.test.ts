@@ -117,6 +117,14 @@ describe("fake api: 결제", () => {
     expect(v.expenses[0]).toMatchObject({ source: "ai", payer_member_id: view.trip.leader_member_id });
   });
 
+  it("동시에 여러 장을 올려도 결제가 모두 남아요", async () => {
+    const slow = createFakeApi(memoryStore(), { delayMs: 5 });
+    const t = await slow.createTrip(body);
+    const file = () => new File([new Uint8Array([1])], "r.jpg", { type: "image/jpeg" });
+    await Promise.all([1, 2, 3].map(() => slow.uploadReceipt(t.trip_id, t.admin_token, file())));
+    expect((await slow.getTrip(t.trip_id, t.admin_token)).expenses).toHaveLength(3);
+  });
+
   it("사진이 아니면 415예요", async () => {
     const { trip_id, admin_token } = await fresh();
     const file = new File(["hi"], "a.txt", { type: "text/plain" });

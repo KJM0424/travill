@@ -217,10 +217,11 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
 
   async function open(tripId: string, token: string): Promise<{ db: Db; trip: StoredTrip; role: Role }> {
     await wait();
+    const hash = await sha256(token);
+    // 기다림이 끝난 뒤 읽어야 동시에 들어온 요청끼리 서로의 변경을 덮지 않는다.
     const db = store.load();
     const trip = db.trips[tripId];
     if (!trip || !token) fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
-    const hash = await sha256(token);
     const role: Role | null =
       hash === trip.admin_token_hash ? "admin" : hash === trip.share_token_hash ? "member" : null;
     if (!role) fail(404, "TRIP_NOT_FOUND", "여행을 찾을 수 없어요. 주소를 다시 확인해 주세요.");
@@ -323,13 +324,16 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     },
 
     async uploadReceipt(tripId, token, file) {
-      const { db, trip, role } = await admin(tripId, token);
-      if (trip.is_demo) fail(403, "DEMO_READ_ONLY_UPLOAD", "예시 여행에는 사진을 올릴 수 없어요. 직접 추가해 주세요.");
-      requireOpen(trip);
+      const { trip: before } = await admin(tripId, token);
+      if (before.is_demo) fail(403, "DEMO_READ_ONLY_UPLOAD", "예시 여행에는 사진을 올릴 수 없어요. 직접 추가해 주세요.");
+      requireOpen(before);
       if (file.size > MAX_IMAGE_BYTES) fail(413, "IMAGE_TOO_LARGE", "사진이 너무 커요. 10MB 이하로 올려 주세요.");
       if (!IMAGE_TYPES.includes(file.type)) fail(415, "UNSUPPORTED_IMAGE", "읽을 수 없는 사진이에요. JPEG, PNG, WebP, HEIC를 올려 주세요.");
-      if (trip.expenses.length >= MAX_EXPENSES) fail(409, "TOO_MANY_EXPENSES", "결제는 여행당 100건까지 넣을 수 있어요.");
+      // 인식에 걸리는 시간. 그동안 바뀌었을 수 있으니 다시 읽는다.
       await wait(delayMs * 4);
+      const { db, trip, role } = await admin(tripId, token);
+      requireOpen(trip);
+      if (trip.expenses.length >= MAX_EXPENSES) fail(409, "TOO_MANY_EXPENSES", "결제는 여행당 100건까지 넣을 수 있어요.");
       const paidAt = `${trip.start_date}T12:00:00`;
       const n = trip.expenses.filter((e) => e.source === "ai").length + 1;
       const expense: Expense = {
