@@ -8,7 +8,7 @@ import { savedTrips, savedTripsRaw, subscribeLocal } from "@/lib/local";
 import { BottomBar } from "@/components/ui";
 import AccountBadge from "@/components/AccountBadge";
 import MyHome from "@/components/MyHome";
-import { rememberReturn, useMe } from "@/lib/account";
+import { useMe } from "@/lib/account";
 
 const STEPS = [
   ["영수증 올리기", "총무가 사진을 올리면 AI가 가게, 시각, 금액을 읽어요."],
@@ -18,8 +18,6 @@ const STEPS = [
 
 const primaryLink =
   "inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white active:bg-accent-press";
-const secondaryLink =
-  "inline-flex min-h-12 items-center justify-center rounded-xl bg-surface px-4 font-semibold text-ink active:bg-line";
 
 export default function Home() {
   const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
@@ -64,12 +62,6 @@ export default function Home() {
               </li>
             ))}
           </ol>
-          <p className="mt-6 text-[15px] text-ink-2">
-            로그인하면 여행이 계정에 남아 링크 없이 다시 열 수 있어요.{" "}
-            <Link href="/signup" onClick={rememberReturn} className="font-semibold text-accent">
-              가입하기
-            </Link>
-          </p>
         </>
       )}
 
@@ -110,14 +102,12 @@ export default function Home() {
             {firstTrip ? "첫 여행 만들기" : "새 여행 만들기"}
           </Link>
         ) : (
-          <div className="flex gap-2">
-            <Link href="/new" className={`${primaryLink} flex-[2]`}>
+          <>
+            <Link href="/new" className={`${primaryLink} w-full`}>
               새 여행 만들기
             </Link>
-            <Link href="/login" onClick={rememberReturn} className={`${secondaryLink} flex-1`}>
-              로그인
-            </Link>
-          </div>
+            <p className="mt-2 text-center text-[13px] text-ink-3">로그인하면 여행이 계정에 남아요</p>
+          </>
         )}
       </BottomBar>
     </main>
