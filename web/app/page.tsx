@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError, getApi, isFakeApi } from "@/lib/api";
 import { tripPath } from "@/lib/link";
 import { savedTrips, savedTripsRaw, saveTrip, subscribeLocal } from "@/lib/local";
@@ -20,6 +20,11 @@ export default function Home() {
   const trips = useMemo(() => savedTrips(raw), [raw]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // 무료 서버가 잠들어 있으면 첫 요청이 느리므로 첫 화면에서 미리 깨운다.
+    getApi().then((api) => api.wake());
+  }, []);
 
   async function openDemo() {
     setBusy(true);

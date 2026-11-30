@@ -50,10 +50,20 @@ export function Spinner() {
 
 /** 화면 아래에 고정되는 행동 영역. 내용이 가려지지 않게 같은 높이의 빈 칸을 함께 둔다. */
 export function BottomBar({ children }: { children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(144);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    // 바의 높이(안내 문구, 안전 영역 포함)만큼 아래 여백을 두어 마지막 내용이 가려지지 않게 한다.
+    const observer = new ResizeObserver(() => setHeight(el.offsetHeight + 24));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   return (
     <>
-      <div aria-hidden className="h-36" />
-      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[520px] border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:border-x">
+      <div aria-hidden style={{ height }} />
+      <div ref={bar} className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[520px] border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:border-x">
         {children}
       </div>
     </>

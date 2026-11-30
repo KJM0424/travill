@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, getApi, type Category, type Expense } from "@/lib/api";
 import { CATEGORY_LABEL, dayLabel, timeLabel, won } from "@/lib/format";
 import type { TripCtx } from "./TripScreen";
@@ -25,6 +25,11 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const finalized = view.trip.status === "finalized";
+  const { pause } = ctx;
+  useEffect(() => {
+    if (!editing && !uploading) return;
+    return pause();
+  }, [editing, uploading, pause]);
   const duplicateIds = new Set(view.duplicates.flat());
 
   const groups = new Map<string, Expense[]>();

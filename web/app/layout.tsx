@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import WakingBanner from "@/components/WakingBanner";
 
 // Pretendard (SIL OFL 1.1, app/fonts/Pretendard-LICENSE.txt)
 const pretendard = localFont({
@@ -29,7 +30,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className={`${pretendard.variable} antialiased`}>
       <body>
-        <div className="mx-auto min-h-dvh w-full max-w-[520px] bg-bg sm:border-x sm:border-line">{children}</div>
+        <div className="mx-auto min-h-dvh w-full max-w-[520px] bg-bg sm:border-x sm:border-line">
+          <WakingBanner />
+          {children}
+        </div>
       </body>
     </html>
   );
