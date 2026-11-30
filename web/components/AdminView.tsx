@@ -63,6 +63,21 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
     return ok;
   }
 
+  // 친구 링크는 이 브라우저에 있을 때만 붙인다(다른 기기에서는 글만).
+  const raw = useSyncExternalStore(subscribeLocal, savedTripsRaw, () => "[]");
+  const shareToken = raw ? findSavedTrip(tripId)?.share_token : undefined;
+
+  /** 계정이 없는 친구에게는 메시지로 송금을 부탁한다(공유 시트, 없으면 복사). */
+  async function askByMessage(t: (typeof view.transfers)[number]) {
+    const text = messageWithLink(
+      `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`,
+      shareToken ? tripUrl(tripId, shareToken) : null,
+    );
+    const result = await shareOrCopy(text);
+    if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
+    if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+  }
+
   async function remind(id: string) {
     if (await act(`remind-${id}`, (api) => api.remind(tripId, token, id), "재촉 알림을 보냈어요")) {
       // 서버도 같은 송금은 10분에 한 번만 받으므로 그동안 버튼을 막아 둔다.
@@ -131,16 +146,31 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
                     t.id &&
                     !t.sent_at &&
                     (linked.has(t.from_member_id) ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => askByMessage(t)}
+                          className="min-h-11 px-2 text-[13px] text-ink-2 underline underline-offset-2"
+                        >
+                          메시지로
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
+                          onClick={() => remind(t.id!)}
+                          className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                        >
+                          {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        disabled={busy === `remind-${t.id}` || reminded.has(t.id)}
-                        onClick={() => remind(t.id!)}
-                        className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent disabled:text-ink-3"
+                        onClick={() => askByMessage(t)}
+                        className="min-h-11 rounded-lg border border-line px-3 text-[14px] font-semibold text-accent"
                       >
-                        {reminded.has(t.id) ? "알림을 보냈어요" : "재촉하기"}
+                        카톡으로 요청
                       </button>
-                    ) : (
-                      <span className="flex min-h-11 items-center text-[13px] text-ink-3">링크로 알려 주세요</span>
                     ))}
                 </div>
               </li>
