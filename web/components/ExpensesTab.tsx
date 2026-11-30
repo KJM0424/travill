@@ -159,6 +159,8 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
       )}
 
       {view.expenses.length === 0 ? (
+        // 첫 사진을 읽는 동안에는 위의 진행 표시만 보이게 한다(빈 상태와 겹쳐 보이지 않게).
+        uploading ? null : (
         <div className="px-5">
           <Empty
             title="아직 결제가 없어요"
@@ -180,6 +182,7 @@ export default function ExpensesTab({ ctx }: { ctx: TripCtx }) {
             영수증 사진을 올리면 AI가 읽어서 여기에 채워요.
           </Empty>
         </div>
+        )
       ) : (
         <>
           <div className="flex items-baseline justify-between px-5 pb-2">
