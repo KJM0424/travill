@@ -24,6 +24,7 @@ from app.schemas import (
     ExpenseOut,
     ExpensePatch,
     MemberOut,
+    MemberPayoutOut,
     PayOut,
     PayoutIn,
     PayoutOut,
@@ -84,7 +85,7 @@ def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | Non
         raise _invalid(f"함께한 사람은 {MIN_MEMBERS}명에서 {MAX_MEMBERS}명까지예요.")
     if any(len(m.strip()) > MAX_MEMBER_NAME for m in req.members):
         raise _invalid(f"이름은 {MAX_MEMBER_NAME}자까지 적을 수 있어요.")
-    payout = _clean_payout(req.payout.model_dump() if req.payout else None)
+    payout = stamp_payout(_clean_payout(req.payout.model_dump() if req.payout else None))
     try:
         trip = Trip(
             name=name,
@@ -248,16 +249,24 @@ def update_payout(repo: TripRepo, state: TripState, req: PayoutIn, user_id: str 
 
 
 def set_member_payout(
-    repo: TripRepo, state: TripState, member_id: str, req: PayoutIn, user_id: str | None = None
+    repo: TripRepo,
+    state: TripState,
+    member_id: str,
+    req: PayoutIn,
+    user_id: str | None = None,
+    role: Role = "admin",
 ) -> None:
     """일행의 받을 계좌를 통째로 바꾼다. 빈 본문이면 지운다.
 
+    계정에 묶인 일행의 계좌는 그 계정 본인과 총무만 바꿀 수 있다(남의 계좌로 돈이 가지 않게).
     로그인한 사람이 자기 일행의 계좌를 저장하면 계정의 기본 계좌가 비어 있을 때 거기에도 저장한다.
     """
     member = next((m for m in state.members if m.id == member_id), None)
     if member is None:
         raise AppError(404, "MEMBER_NOT_FOUND", "이 여행에 없는 사람이에요.")
-    payout = _clean_payout(req.model_dump())
+    if member.user_id and role != "admin" and member.user_id != user_id:
+        raise AppError(403, "PAYOUT_LOCKED", "본인만 바꿀 수 있어요.")
+    payout = stamp_payout(_clean_payout(req.model_dump()))
     is_leader = member_id == state.trip.leader_member_id
     repo.set_member_payout(state.trip.id, member_id, payout, is_leader)
     member.payout = payout
@@ -268,6 +277,13 @@ def set_member_payout(
             repo.set_profile_payout(user_id, payout)
         except AccountsNotReady:
             pass
+
+
+def stamp_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
+    """저장할 때의 시각(UTC ISO)을 payout 안에 넣는다. 화면이 '계좌가 바뀜'을 보이는 데 쓴다."""
+    if not payout:
+        return payout
+    return {**payout, "updated_at": datetime.now(UTC).replace(microsecond=0).isoformat()}
 
 
 def member_payout(state: TripState, member: MemberRow) -> dict[str, Any] | None:
@@ -290,6 +306,7 @@ def pay_info(payout: dict[str, Any] | None, amount: int) -> PayOut | None:
         account_holder=payout.get("account_holder"),
         toss_me=toss_me_url(payout),
         copy_text=copy_text,
+        updated_at=payout.get("updated_at"),
     )
 
 
@@ -389,7 +406,7 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
                 id=m.id,
                 name=m.name,
                 linked=m.user_id is not None,
-                payout=PayoutOut(**p) if (p := member_payout(state, m)) else None,
+                payout=MemberPayoutOut(**p) if (p := member_payout(state, m)) else None,
             )
             for m in state.members
         ],

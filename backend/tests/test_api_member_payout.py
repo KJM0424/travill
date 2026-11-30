@@ -35,13 +35,14 @@ def test_member_payout_and_pay_for_non_leader(client):
     # 친구 토큰으로도 저장할 수 있다.
     view = client.put(f"/api/trips/{trip_id}/members/{ids['나래']}/payout", headers=member, json=NARAE).json()
     by_name = {m["name"]: m["payout"] for m in view["members"]}
-    assert by_name["나래"] == {"bank": "테스트은행", "account_number": "9999-11-222333", "account_holder": "이나래", "toss_id": "narae"}
+    assert by_name["나래"] == {"bank": "테스트은행", "account_number": "9999-11-222333", "account_holder": "이나래", "toss_id": "narae", "updated_at": by_name["나래"]["updated_at"]}
     assert by_name["가람"]["account_number"] == "1234-56-7890123"  # 총무 일행 = trip.payout
     assert by_name["다온"] is None
     transfer = next(t for t in view["transfers"] if t["to_member_id"] == ids["나래"])
     assert transfer["pay"] == {
         "bank": "테스트은행", "account_number": "999911222333", "account_holder": "이나래",
         "toss_me": "https://toss.me/narae", "copy_text": f"테스트은행 999911222333 {transfer['amount']}원",
+        "updated_at": by_name["나래"]["updated_at"],
     }
     assert transfer["pay_links"]["toss_me"] == "https://toss.me/narae"
     assert "계좌: 테스트은행 9999-11-222333 (예금주 이나래)" in transfer["message"]
@@ -65,9 +66,9 @@ def test_leader_payout_is_trip_payout(client):
     trip_id, admin, _ = new_trip(client)
     ids = member_ids(client, trip_id, admin)
     view = client.put(f"/api/trips/{trip_id}/members/{ids['가람']}/payout", headers=admin, json={"toss_id": "garam"}).json()
-    assert view["trip"]["payout"] == view["members"][0]["payout"]
+    assert {**view["trip"]["payout"], "updated_at": None} == {**view["members"][0]["payout"], "updated_at": None}
     view = client.patch(f"/api/trips/{trip_id}/payout", headers=admin, json={"bank": "테스트은행", "account_number": "1234567890"}).json()
-    assert view["members"][0]["payout"] == view["trip"]["payout"]
+    assert {**view["members"][0]["payout"], "updated_at": None} == {**view["trip"]["payout"], "updated_at": None}
 
 
 def test_member_payout_after_finalize(client):

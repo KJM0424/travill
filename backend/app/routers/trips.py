@@ -66,7 +66,14 @@ def update_payout(body: PayoutIn, access: AccessDep) -> TripView:
 
 
 @router.put("/trips/{trip_id}/members/{member_id}/payout", response_model=TripView)
-def set_member_payout(member_id: str, body: PayoutIn, access: AccessDep) -> TripView:
-    """일행의 받을 계좌를 바꾼다. 총무와 친구 모두 된다. 확정된 여행에서도 된다."""
-    service.set_member_payout(access.repo, access.state, member_id, body, access.user.id if access.user else None)
+def set_member_payout(
+    member_id: str, body: PayoutIn, access: AccessDep, background: BackgroundTasks
+) -> TripView:
+    """일행의 받을 계좌를 바꾼다. 계정에 묶인 일행은 본인과 총무만. 확정된 여행에서도 된다."""
+    actor = access.user.id if access.user else None
+    service.set_member_payout(access.repo, access.state, member_id, body, actor, access.role)
+    if access.role == "member":
+        background.add_task(
+            accounts.deliver, access.repo, accounts.payout_notifications(access.state, member_id, actor)
+        )
     return service.build_view(access.state, access.role, access.my_member_id)
