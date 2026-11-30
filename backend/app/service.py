@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from app.auth import Role, hash_token, new_token
 from app.errors import AppError
-from app.repo.base import ExpenseRow, MemberRow, TransferRow, TripRepo, TripRow, TripState
+from app.repo.base import AccountsNotReady, ExpenseRow, MemberRow, TransferRow, TripRepo, TripRow, TripState
 from app.schemas import (
     BalanceOut,
     CreateTripRequest,
@@ -24,6 +24,7 @@ from app.schemas import (
     ExpenseOut,
     ExpensePatch,
     MemberOut,
+    PayOut,
     PayoutIn,
     PayoutOut,
     TransferOut,
@@ -101,7 +102,21 @@ def create_trip(repo: TripRepo, req: CreateTripRequest, owner_user_id: str | Non
         linked = req.me.strip()
         if linked not in trip.members:
             raise _invalid()
-    return _insert_trip(repo, trip, payout, is_demo=False, owner_user_id=owner_user_id, linked_name=linked)
+    member_payouts = {trip.leader: payout} if payout else {}
+    if owner_user_id and not member_payouts.get(linked):
+        # 만든 계정의 기본 받을 계좌를 그 계정에 묶인 일행에 복사한다.
+        default = repo.profile_payout(owner_user_id)
+        if default:
+            member_payouts[linked] = default
+    return _insert_trip(
+        repo,
+        trip,
+        member_payouts.get(trip.leader),
+        is_demo=False,
+        owner_user_id=owner_user_id,
+        linked_name=linked,
+        member_payouts=member_payouts,
+    )
 
 
 def create_demo_trip(repo: TripRepo) -> CreateTripResponse:
@@ -140,9 +155,12 @@ def _insert_trip(
     is_demo: bool,
     owner_user_id: str | None = None,
     linked_name: str | None = None,
+    member_payouts: dict[str, dict[str, Any]] | None = None,
 ) -> CreateTripResponse:
     trip_id = _new_id()
-    members = [MemberRow(_new_id(), trip_id, n, i) for i, n in enumerate(trip.members)]
+    # trip.payout은 늘 총무 일행의 payout과 같다.
+    payouts = {**(member_payouts or {}), **({trip.leader: payout} if payout else {})}
+    members = [MemberRow(_new_id(), trip_id, n, i, payout=payouts.get(n)) for i, n in enumerate(trip.members)]
     ids = {m.name: m.id for m in members}
     if owner_user_id:
         # 주인으로 기록하고 만든 사람의 일행(없으면 총무 일행)을 그 계정에 묶는다.
@@ -224,11 +242,60 @@ def toss_me_url(payout: dict[str, Any] | None) -> str | None:
     return f"https://toss.me/{toss_id}" if toss_id else None
 
 
-def update_payout(repo: TripRepo, state: TripState, req: PayoutIn) -> None:
-    """받을 계좌와 토스 아이디를 통째로 바꾼다. 확정된 여행에서도 된다(금액과 무관하다)."""
+def update_payout(repo: TripRepo, state: TripState, req: PayoutIn, user_id: str | None = None) -> None:
+    """총무 일행의 받을 계좌를 바꾼다(trip.payout과 같다). 확정된 여행에서도 된다(금액과 무관하다)."""
+    set_member_payout(repo, state, state.trip.leader_member_id, req, user_id)
+
+
+def set_member_payout(
+    repo: TripRepo, state: TripState, member_id: str, req: PayoutIn, user_id: str | None = None
+) -> None:
+    """일행의 받을 계좌를 통째로 바꾼다. 빈 본문이면 지운다.
+
+    로그인한 사람이 자기 일행의 계좌를 저장하면 계정의 기본 계좌가 비어 있을 때 거기에도 저장한다.
+    """
+    member = next((m for m in state.members if m.id == member_id), None)
+    if member is None:
+        raise AppError(404, "MEMBER_NOT_FOUND", "이 여행에 없는 사람이에요.")
     payout = _clean_payout(req.model_dump())
-    repo.set_payout(state.trip.id, payout)
-    state.trip.payout = payout
+    is_leader = member_id == state.trip.leader_member_id
+    repo.set_member_payout(state.trip.id, member_id, payout, is_leader)
+    member.payout = payout
+    if is_leader:
+        state.trip.payout = payout
+    if payout and user_id and member.user_id == user_id and not repo.profile_payout(user_id):
+        try:
+            repo.set_profile_payout(user_id, payout)
+        except AccountsNotReady:
+            pass
+
+
+def member_payout(state: TripState, member: MemberRow) -> dict[str, Any] | None:
+    """일행의 받을 계좌. 004 전에 만든 여행의 총무 일행은 trip.payout을 쓴다."""
+    if member.payout:
+        return member.payout
+    return state.trip.payout if member.id == state.trip.leader_member_id else None
+
+
+def pay_info(payout: dict[str, Any] | None, amount: int) -> PayOut | None:
+    """송금 한 건에 바로 쓰는 계좌, 토스 주소, 복사할 글."""
+    if not payout:
+        return None
+    digits = "".join(c for c in (payout.get("account_number") or "") if c.isdigit()) or None
+    bank = payout.get("bank")
+    copy_text = f"{bank} {digits} {amount}원" if bank and digits else f"{amount}원"
+    return PayOut(
+        bank=bank,
+        account_number=digits,
+        account_holder=payout.get("account_holder"),
+        toss_me=toss_me_url(payout),
+        copy_text=copy_text,
+    )
+
+
+def clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
+    """받을 계좌 검사와 정리(여행 만들기와 같은 규칙). 비어 있으면 None."""
+    return _clean_payout(payout)
 
 
 def _safe_core_message(exc: ValidationError) -> str:
@@ -246,12 +313,12 @@ def to_core_trip(state: TripState) -> Trip:
     """저장된 행을 core.schema.Trip으로 바꾼다. 결제의 expense_id는 행 id다."""
     names = {m.id: m.name for m in state.members}
     leader = names[state.trip.leader_member_id]
-    payout = (
-        # core의 송금 메시지가 토스 주소를 한 줄로 넣도록 toss_link에 토스 아이디 주소를 준다.
-        {leader: PayoutInfo(**state.trip.payout, toss_link=toss_me_url(state.trip.payout))}
-        if state.trip.payout
-        else {}
-    )
+    # 받는 사람마다의 계좌. core의 송금 메시지가 토스 주소를 한 줄로 넣도록 toss_link에 토스 아이디 주소를 준다.
+    payout = {}
+    for member in state.members:
+        found = member_payout(state, member)
+        if found:
+            payout[member.name] = PayoutInfo(**found, toss_link=toss_me_url(found))
     return Trip.model_construct(
         name=state.trip.name,
         members=[m.name for m in state.members],
@@ -302,6 +369,7 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
             (None, ids[t.sender], ids[t.receiver], t.amount, None) for t in plan_transfers(balances)
         ]
     names = {m.id: m.name for m in state.members}
+    payouts = {m.id: member_payout(state, m) for m in state.members}
 
     return TripView(
         role=role,
@@ -316,7 +384,15 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
             payout=PayoutOut(**state.trip.payout) if state.trip.payout else None,
             owned=state.trip.owner_user_id is not None,
         ),
-        members=[MemberOut(id=m.id, name=m.name, linked=m.user_id is not None) for m in state.members],
+        members=[
+            MemberOut(
+                id=m.id,
+                name=m.name,
+                linked=m.user_id is not None,
+                payout=PayoutOut(**p) if (p := member_payout(state, m)) else None,
+            )
+            for m in state.members
+        ],
         my_member_id=my_member_id,
         expenses=[
             ExpenseOut(
@@ -355,8 +431,9 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
                 message=_message(trip, names, sender, receiver, amount),
                 pay_links={
                     "toss": toss_link(state, receiver, amount),
-                    "toss_me": toss_me_url(state.trip.payout) if receiver == state.trip.leader_member_id else None,
+                    "toss_me": toss_me_url(payouts.get(receiver)),
                 },
+                pay=pay_info(payouts.get(receiver), amount),
             )
             for tid, sender, receiver, amount, sent_at in transfers
         ],
@@ -365,12 +442,13 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
 
 
 def toss_link(state: TripState, receiver_id: str, amount: int) -> str | None:
-    """받는 사람의 계좌가 있을 때 토스 송금 화면 주소. 지금은 총무의 payout만 있다.
+    """받는 사람의 계좌가 있을 때 토스 송금 화면 주소.
 
     이 주소 형식은 공식 문서로 확인하지 못했다(docs/design-accounts.md 4장).
     """
-    payout = state.trip.payout or {}
-    if receiver_id != state.trip.leader_member_id or not payout.get("bank") or not payout.get("account_number"):
+    receiver = next((m for m in state.members if m.id == receiver_id), None)
+    payout = (member_payout(state, receiver) if receiver else None) or {}
+    if not payout.get("bank") or not payout.get("account_number"):
         return None
     digits = "".join(c for c in payout["account_number"] if c.isdigit())
     if not digits:

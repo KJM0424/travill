@@ -98,6 +98,33 @@ class MemoryRepo:
         with self._lock:
             self._trips[trip_id].payout = copy.deepcopy(payout)
 
+    def member_payout_ready(self) -> bool:
+        """메모리는 늘 준비돼 있다."""
+        return True
+
+    def set_member_payout(
+        self, trip_id: str, member_id: str, payout: dict[str, Any] | None, is_leader: bool
+    ) -> None:
+        """일행의 받을 계좌. 총무 일행이면 trips.payout도 같이 바꾼다."""
+        with self._lock:
+            for member in self._members[trip_id]:
+                if member.id == member_id:
+                    member.payout = copy.deepcopy(payout)
+            if is_leader:
+                self._trips[trip_id].payout = copy.deepcopy(payout)
+
+    def profile_payout(self, user_id: str) -> dict[str, Any] | None:
+        """계정의 기본 받을 계좌."""
+        with self._lock:
+            profile = self._profiles.get(user_id)
+            return copy.deepcopy(profile.payout) if profile else None
+
+    def set_profile_payout(self, user_id: str, payout: dict[str, Any] | None) -> None:
+        """계정의 기본 받을 계좌를 바꾼다."""
+        with self._lock:
+            if user_id in self._profiles:
+                self._profiles[user_id].payout = copy.deepcopy(payout)
+
     def set_share_token_hash(self, trip_id: str, share_token_hash: str) -> None:
         """친구 토큰의 해시를 바꾼다."""
         with self._lock:
