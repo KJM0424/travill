@@ -29,6 +29,7 @@ import {
   sortExpenses,
 } from "./settle";
 import { getSession, setSession } from "./session";
+import { cleanTossId, tossMeUrl } from "./toss";
 
 interface StoredTransfer {
   id: string;
@@ -162,14 +163,7 @@ function validateTrip(body: CreateTripRequest): CreateTripRequest {
   const leader = body.leader?.trim();
   if (!members.includes(leader)) fail(422, "INVALID_REQUEST", INVALID);
   if (body.end_date < body.start_date) fail(422, "INVALID_REQUEST", "오는 날이 가는 날보다 빨라요.");
-  let payout: Payout | null = null;
-  if (body.payout && (body.payout.bank || body.payout.account_number || body.payout.account_holder)) {
-    payout = {
-      bank: body.payout.bank?.trim() || null,
-      account_number: body.payout.account_number ? cleanAccountNumber(body.payout.account_number) : null,
-      account_holder: body.payout.account_holder?.trim() || null,
-    };
-  }
+  const payout = cleanPayout(body.payout);
   return { name, start_date: body.start_date, end_date: body.end_date, members, leader, payout };
 }
 
@@ -177,6 +171,18 @@ function inTrip(trip: StoredTrip, paidAt: string | null): boolean {
   if (!paidAt) return true;
   const day = paidAt.slice(0, 10);
   return trip.start_date <= day && day <= trip.end_date;
+}
+
+function cleanPayout(input: Payout | null | undefined): Payout | null {
+  if (!input || !(input.bank || input.account_number || input.account_holder || input.toss_id)) return null;
+  const tossId = input.toss_id ? cleanTossId(input.toss_id) : "";
+  if (tossId === null) fail(422, "INVALID_REQUEST", "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.");
+  return {
+    bank: input.bank?.trim() || null,
+    account_number: input.account_number ? cleanAccountNumber(input.account_number) : null,
+    account_holder: input.account_holder?.trim() || null,
+    toss_id: tossId || null,
+  };
 }
 
 function tossLink(amount: number, payout: Payout | null): string | null {
@@ -223,7 +229,10 @@ function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView
         t.amount,
         t.to_member_id === trip.leader_member_id ? trip.payout : null,
       ),
-      pay_links: { toss: t.to_member_id === trip.leader_member_id ? tossLink(t.amount, trip.payout) : null },
+      pay_links: {
+        toss: t.to_member_id === trip.leader_member_id ? tossLink(t.amount, trip.payout) : null,
+        toss_me: t.to_member_id === trip.leader_member_id && trip.payout?.toss_id ? tossMeUrl(trip.payout.toss_id) : null,
+      },
     })),
     readiness_errors: readinessErrors(trip.expenses),
     my_member_id: uid ? (trip.members.find((m) => m.user_id === uid)?.id ?? null) : null,
@@ -560,6 +569,13 @@ export function createFakeApi(store: Store, { delayMs = 250 }: Options = {}): Ap
     },
 
     async wake() {},
+
+    async updatePayout(tripId, token, payout) {
+      const { db, trip, role, uid } = await admin(tripId, token);
+      const next: StoredTrip = { ...trip, payout: cleanPayout(payout) };
+      save(db, next);
+      return view(next, role, uid);
+    },
 
     async signup({ email, password, display_name }) {
       await wait();

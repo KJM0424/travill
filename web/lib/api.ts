@@ -9,6 +9,8 @@ export interface Payout {
   bank: string | null;
   account_number: string | null;
   account_holder: string | null;
+  /** 토스 아이디(선택). 있으면 송금에 https://toss.me/{id} 주소가 붙는다. */
+  toss_id?: string | null;
 }
 
 export interface CreateTripRequest {
@@ -64,7 +66,7 @@ export interface Transfer {
   amount: number;
   sent_at: string | null;
   message: string;
-  pay_links?: { toss: string | null };
+  pay_links?: { toss: string | null; toss_me?: string | null };
 }
 
 export interface TripView {
@@ -188,6 +190,8 @@ export interface Api {
   markSent(tripId: string, token: string, transferId: string, sent: boolean): Promise<TripView>;
   /** 친구 토큰을 새로 만든다. 예전 친구 링크는 막힌다. */
   rotateShareToken(tripId: string, token: string): Promise<{ share_token: string }>;
+  /** 받을 계좌(은행, 계좌번호, 예금주, 토스 아이디)를 통째로 바꾼다. */
+  updatePayout(tripId: string, token: string, payout: Payout): Promise<TripView>;
   /** 잠든 서버를 미리 깨운다(GET /health). 결과는 쓰지 않는다. */
   wake(): Promise<void>;
 
@@ -354,6 +358,7 @@ export function createHttpApi(base: string, fetchImpl: Fetch = fetch): Api {
         json: { sent },
       }),
     rotateShareToken: (id, token) => request("POST", `${trip(id)}/share-token`, { token }),
+    updatePayout: (id, token, payout) => request("PATCH", `${trip(id)}/payout`, { token, json: payout }),
     signup: async (body) => {
       const session = await request<Session>("POST", "/api/auth/signup", { json: body, anonymous: true, wakes: true });
       setSession(session);
