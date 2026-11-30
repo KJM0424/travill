@@ -32,6 +32,7 @@ import {
 } from "./settle";
 import { getSession, setSession } from "./session";
 import { cleanTossId, tossMeUrl } from "./toss";
+import { PAYOUT_INCOMPLETE } from "./payout";
 
 interface StoredTransfer {
   id: string;
@@ -182,6 +183,9 @@ function cleanPayout(input: Payout | null | undefined): Payout | null {
   if (!input || !(input.bank || input.account_number || input.account_holder || input.toss_id)) return null;
   const tossId = input.toss_id ? cleanTossId(input.toss_id) : "";
   if (tossId === null) fail(422, "INVALID_REQUEST", "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.");
+  // 계좌번호를 적었다면 은행과 예금주도 있어야 한다(백엔드와 같은 규칙).
+  if (input.account_number?.trim() && (!input.bank?.trim() || !input.account_holder?.trim()))
+    fail(422, "INVALID_REQUEST", PAYOUT_INCOMPLETE);
   return {
     bank: input.bank?.trim() || null,
     account_number: input.account_number ? cleanAccountNumber(input.account_number) : null,

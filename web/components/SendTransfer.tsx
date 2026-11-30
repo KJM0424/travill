@@ -101,6 +101,8 @@ function SendSheet({
   busy: boolean;
 }) {
   const pay = t.pay!;
+  // 제목은 실제로 복사한 내용에 맞춘다(계좌 없이 금액만일 수 있다).
+  const copiedAccount = Boolean(pay.account_number && pay.copy_text.includes(pay.account_number));
   const touch = useIsTouch();
   const [returned, setReturned] = useState(false);
 
@@ -135,7 +137,7 @@ function SendSheet({
 
   const appLink = "flex min-h-12 w-full items-center justify-center rounded-xl px-4 font-semibold";
   return (
-    <Sheet title="계좌와 금액을 복사했어요" onClose={onClose}>
+    <Sheet title={copiedAccount ? "계좌와 금액을 복사했어요" : "금액을 복사했어요"} onClose={onClose}>
       <dl className="mt-1 border-t border-line">
         {account && <Row label="계좌" value={`${pay.bank ?? ""} ${account}`.trim()} big />}
         {pay.account_holder && <Row label="예금주" value={pay.account_holder} />}

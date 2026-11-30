@@ -360,7 +360,7 @@ function ExpenseList({
 
 /** 받을 돈이 있는데 계좌가 없으면 맨 위에서 받는다. 넣은 뒤에는 한 줄과 고치기. */
 function MyPayout({ ctx, me, receiving }: { ctx: TripCtx; me: string; receiving: number }) {
-  const { view, tripId, token, run, toast } = ctx;
+  const { view, tripId, token, runForSheet, toast } = ctx;
   const session = useSession();
   const [editing, setEditing] = useState(false);
   const member = view.members.find((m) => m.id === me);
@@ -369,12 +369,12 @@ function MyPayout({ ctx, me, receiving }: { ctx: TripCtx; me: string; receiving:
   const payout = member.payout;
 
   async function save(next: Payout) {
-    const ok = await run((api) => api.setMemberPayout(tripId, token, me, next));
-    if (ok) {
+    const failed = await runForSheet((api) => api.setMemberPayout(tripId, token, me, next));
+    if (!failed) {
       toast("받을 계좌를 저장했어요");
       setEditing(false);
     }
-    return ok;
+    return failed;
   }
   const note = session ? "다음 여행에도 이 계좌를 쓸게요." : undefined;
 

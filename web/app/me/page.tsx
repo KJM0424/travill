@@ -31,10 +31,9 @@ export default function MePage() {
       await api.setMyPayout(payout);
       await reload();
       show("받을 계좌를 저장했어요");
-      return true;
+      return null;
     } catch (e) {
-      show(e instanceof ApiError ? e.message : "저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
-      return false;
+      return e instanceof ApiError ? e.message : "저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
     }
   }
 

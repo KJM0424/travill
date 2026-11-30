@@ -84,3 +84,16 @@ describe("사람마다 받을 계좌", () => {
     expect(me.user.payout).toBeNull();
   });
 });
+
+describe("받을 계좌 규칙", () => {
+  it("계좌번호만 넣으면 422예요(은행과 예금주 필수)", async () => {
+    const t = await api.createTrip(body);
+    const v = await api.getTrip(t.trip_id, t.share_token);
+    await expect(
+      api.setMemberPayout(t.trip_id, t.share_token, v.members[1].id, { bank: null, account_number: "1000-1234-5678", account_holder: null }),
+    ).rejects.toMatchObject({ status: 422, message: "계좌번호를 적었다면 은행과 예금주도 적어 주세요." });
+    // 토스 아이디만은 된다
+    const ok = await api.setMemberPayout(t.trip_id, t.share_token, v.members[1].id, { bank: null, account_number: null, account_holder: null, toss_id: "minsu" });
+    expect(ok.members[1].payout?.toss_id).toBe("minsu");
+  });
+});

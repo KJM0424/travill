@@ -6,7 +6,7 @@ import { ApiError, getApi, type Contact, type InviteTarget, type Payout } from "
 import { useSession } from "@/lib/account";
 import { copyText, tripUrl, won } from "@/lib/format";
 import { canShare, messageWithLink, shareOrCopy } from "@/lib/share";
-import { cleanTossId } from "@/lib/toss";
+import { hasPayout } from "@/lib/payout";
 import SendTransfer from "./SendTransfer";
 import PayoutForm from "./PayoutForm";
 import type { TripCtx } from "./TripScreen";
@@ -412,18 +412,18 @@ function Members({ ctx }: { ctx: TripCtx }) {
   const target = view.members.find((m) => m.id === inviting);
   const [editingPayout, setEditingPayout] = useState<string | null>(null);
   const payoutOf = view.members.find((m) => m.id === editingPayout);
-  const { tripId, token, run, toast } = ctx;
+  const { tripId, token, runForSheet, toast } = ctx;
 
   async function savePayout(memberId: string, payout: Payout) {
     // 총무 일행은 예전 경로(PATCH payout)로, 다른 일행은 사람별 경로로 저장한다.
-    const ok = await run((api) =>
+    const failed = await runForSheet((api) =>
       memberId === view.trip.leader_member_id ? api.updatePayout(tripId, token, payout) : api.setMemberPayout(tripId, token, memberId, payout),
     );
-    if (ok) {
+    if (!failed) {
       toast("받을 계좌를 저장했어요");
       setEditingPayout(null);
     }
-    return ok;
+    return failed;
   }
   const unlinked = view.members.filter((m) => !m.linked);
   return (
@@ -445,9 +445,9 @@ function Members({ ctx }: { ctx: TripCtx }) {
                   <button
                     type="button"
                     onClick={() => setEditingPayout(m.id)}
-                    className={`-mr-2 min-h-11 px-2 text-[14px] ${m.payout ? "text-ink-2" : "font-semibold text-accent"}`}
+                    className={`-mr-2 min-h-11 shrink-0 px-2 text-[14px] ${hasPayout(m.payout) ? "text-ink-2" : "font-semibold text-accent"}`}
                   >
-                    {m.payout ? "계좌 있음" : "계좌 넣기"}
+                    {hasPayout(m.payout) ? "계좌 있음" : "계좌 넣기"}
                   </button>
                 )}
               </span>
@@ -642,82 +642,22 @@ function PayoutSection({ ctx }: { ctx: TripCtx }) {
 }
 
 function PayoutSheet({ ctx, onClose }: { ctx: TripCtx; onClose: () => void }) {
-  const { view, tripId, token, run, toast, pause } = ctx;
-  const p = view.trip.payout;
-  const [bank, setBank] = useState(p?.bank ?? "");
-  const [account, setAccount] = useState(p?.account_number ?? "");
-  const [holder, setHolder] = useState(p?.account_holder ?? "");
-  const [tossId, setTossId] = useState(p?.toss_id ?? "");
-  const [errors, setErrors] = useState<{ account?: string; toss?: string }>({});
-  const [busy, setBusy] = useState(false);
+  const { view, tripId, token, runForSheet, toast, pause } = ctx;
   useEffect(() => pause(), [pause]);
 
-  async function save() {
-    if (busy) return;
-    const found: typeof errors = {};
-    if (account.trim() && !/^\d{8,16}$/.test(account.replace(/[\s-]/g, ""))) found.account = "계좌번호는 숫자와 -로 8~16자리를 적어 주세요.";
-    const toss = cleanTossId(tossId);
-    if (toss === null) found.toss = "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.";
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    setBusy(true);
-    const payout: Payout = {
-      bank: bank.trim() || null,
-      account_number: account.trim() || null,
-      account_holder: holder.trim() || null,
-      toss_id: toss || null,
-    };
-    const ok = await run((api) => api.updatePayout(tripId, token, payout));
-    setBusy(false);
-    if (ok) {
+  async function save(payout: Payout) {
+    const failed = await runForSheet((api) => api.updatePayout(tripId, token, payout));
+    if (!failed) {
       toast("받을 계좌를 저장했어요");
       onClose();
     }
+    return failed;
   }
 
   return (
-    <Sheet
-      title="받을 계좌 고치기"
-      onClose={onClose}
-      footer={
-        <Button className="w-full" busy={busy} onClick={save}>
-          저장
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-5 pt-2">
-        <Field label="은행">
-          <input className={inputClass} value={bank} onChange={(e) => setBank(e.target.value)} placeholder="카카오뱅크" />
-        </Field>
-        <Field label="계좌번호" error={errors.account}>
-          <input
-            className={inputClass}
-            inputMode="numeric"
-            value={account}
-            aria-invalid={Boolean(errors.account)}
-            onChange={(e) => setAccount(e.target.value)}
-            placeholder="숫자와 -"
-          />
-        </Field>
-        <Field label="예금주">
-          <input className={inputClass} value={holder} onChange={(e) => setHolder(e.target.value)} />
-        </Field>
-        <Field
-          label="토스 아이디 (선택)"
-          hint="토스 앱의 내 토스아이디예요. 넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요."
-          error={errors.toss}
-        >
-          <input
-            className={inputClass}
-            value={tossId}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-invalid={Boolean(errors.toss)}
-            onChange={(e) => setTossId(e.target.value)}
-            placeholder="@아이디 또는 toss.me/아이디"
-          />
-        </Field>
+    <Sheet title="받을 계좌 고치기" onClose={onClose}>
+      <div className="pt-2 pb-2">
+        <PayoutForm initial={view.trip.payout} onSave={save} />
       </div>
     </Sheet>
   );
