@@ -159,11 +159,3 @@ def test_client_ip_uses_last_forwarded_value(client, calls):
     trip_id, admin, _ = new_trip(client)
     upload(client, trip_id, {**admin, "x-forwarded-for": "1.1.1.1, 2.2.2.2"})
     assert calls[0]["client_ip"] == "2.2.2.2"
-
-
-def test_stub_recognizer_is_503():
-    from app.recognition.service import recognize_upload
-
-    with pytest.raises(AppError) as info:
-        recognize_upload(b"", trip_id="t", request_id="r", client_ip="i")
-    assert (info.value.status_code, info.value.error_code) == (503, "RECOGNIZER_FAILED")

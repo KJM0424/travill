@@ -1,20 +1,20 @@
 {
   "name": "제주 2박 3일",
   "members": [
-    "재민",
+    "지원",
     "수아",
     "민호"
   ],
-  "leader": "재민",
+  "leader": "지원",
   "mode": "prepaid",
   "fund_per_person": 0,
   "start_date": "2026-10-10",
   "end_date": "2026-10-12",
   "payout": {
-    "재민": {
+    "지원": {
       "bank": "카카오뱅크",
       "account_number": "3333-01-1234567",
-      "account_holder": "김재민",
+      "account_holder": "김지원",
       "bank_account": null,
       "toss_link": null,
       "kakaopay_link": null
@@ -30,9 +30,9 @@
       "time_known": false,
       "amount": 180000,
       "category": "lodging",
-      "payer": "재민",
+      "payer": "지원",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -51,9 +51,9 @@
       "time_known": false,
       "amount": 120000,
       "category": "transport",
-      "payer": "재민",
+      "payer": "지원",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -72,7 +72,7 @@
       "category": "food",
       "payer": "수아",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -91,7 +91,7 @@
       "category": "cafe",
       "payer": "수아",
       "participants": [
-        "재민",
+        "지원",
         "수아"
       ],
       "excluded": false,
@@ -109,7 +109,7 @@
       "category": "shopping",
       "payer": "민호",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -126,9 +126,9 @@
       "time_known": false,
       "amount": 120000,
       "category": "lodging",
-      "payer": "재민",
+      "payer": "지원",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -147,7 +147,7 @@
       "category": "food",
       "payer": "민호",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -166,7 +166,7 @@
       "category": "shopping",
       "payer": "수아",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -185,7 +185,7 @@
       "category": "shopping",
       "payer": "민호",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -204,7 +204,7 @@
       "category": "food",
       "payer": "수아",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -221,9 +221,9 @@
       "time_known": true,
       "amount": 16500,
       "category": "transport",
-      "payer": "재민",
+      "payer": "지원",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -242,7 +242,7 @@
       "category": "cafe",
       "payer": "민호",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
@@ -259,9 +259,9 @@
       "time_known": true,
       "amount": 52000,
       "category": "transport",
-      "payer": "재민",
+      "payer": "지원",
       "participants": [
-        "재민",
+        "지원",
         "수아",
         "민호"
       ],
