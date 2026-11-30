@@ -26,12 +26,14 @@
 | 틀린 토큰으로 조회 | 404 `TRIP_NOT_FOUND` |
 | 영수증이 아닌 사진 | 422 `NOT_RECEIPT`(실제 Claude) |
 | 인식 기록(`recognition_logs`) | 사진 없이 지문(`image_hmac`), 크기(`image_bytes`), 결과만 남았다 |
-| 화면 주소에서 예시 여행 | 열렸다 |
+| 화면 주소에서 예시 여행 | 열렸다(그 뒤 화면에서 예시 여행을 없앴다) |
 | 가입 | 201 |
 | 같은 이메일로 다시 가입 | 409 `EMAIL_TAKEN` |
 | 틀린 비밀번호로 로그인 | 401 `INVALID_CREDENTIALS` |
 | 세션 갱신 | 200 |
 | 로그인한 채 여행 만들기 | 201, 내 여행 목록에 나왔다 |
+| 만든 사람이 총무가 아닐 때 `me`로 보낸 일행 | 그 일행이 만든 사람의 계정에 묶였다 |
+| 내 정보의 받을 계좌 저장(`PUT /api/me/payout`) | 200 |
 
 초대·알림·재촉의 전체 흐름은 실제 Supabase에 붙인 로컬 서버로 확인했다.
 
@@ -42,6 +44,8 @@
 | 가입한 이메일로 초대 | 200 |
 | 알림 | `invited`, `finalized`, `reminder`, `sent`가 각각 받는 사람에게 생겼다 |
 | 친구 계정으로 확정 취소 | 403 `ADMIN_ONLY` |
+
+사람별 받을 계좌(잠금 403 `PAYOUT_LOCKED`, `payout_changed` 알림 포함)와 친구(등록, `friend_added` 알림, 친구 중에서 일행 고르기)의 전체 흐름은 배포 서버에서 아직 확인하지 못했다. 작업자가 로컬 서버와 가짜 데이터로 확인했다.
 
 ## 준비
 
@@ -62,7 +66,7 @@ AT=$(echo "$R"  | python3 -c "import sys,json;print(json.load(sys.stdin)['admin_
 ST=$(echo "$R"  | python3 -c "import sys,json;print(json.load(sys.stdin)['share_token'])")
 ```
 
-배포 환경에서는 `B=https://travill.onrender.com`으로 바꾼다. 무료 서버라 잠들어 있으면 첫 요청이 최대 1분쯤 걸린다. 예시 여행(`/api/demo-trip`)에는 사진을 올릴 수 없으므로(403 `DEMO_READ_ONLY_UPLOAD`) 1번과 3번은 새로 만든 여행으로 한다.
+배포 환경에서는 `B=https://travill.onrender.com`으로 바꾼다. 무료 서버라 잠들어 있으면 첫 요청이 최대 1분쯤 걸린다. 1번과 3번은 위처럼 새로 만든 여행으로 한다(백엔드에 남은 예시 여행 `/api/demo-trip`에는 사진을 올릴 수 없다, 403 `DEMO_READ_ONLY_UPLOAD`).
 
 ## 1. 영수증이 아닌 사진과 너무 큰 파일 거절
 
@@ -163,6 +167,6 @@ curl -s "$SUPABASE_URL/rest/v1/trips?select=id" \
 [] 200
 ```
 
-같은 방법으로 `members`, `expenses`, `expense_participants`, `transfers`, `recognition_logs`, `profiles`, `notifications`도 `[]`이어야 한다. 쓰기(`POST /rest/v1/trips`)와 확정 함수 호출(`POST /rest/v1/rpc/finalize_trip`)은 거절되어야 한다. 정확한 상태 코드와 오류 본문은 아직 확인하지 않았다.
+같은 방법으로 `members`, `expenses`, `expense_participants`, `transfers`, `recognition_logs`, `profiles`, `notifications`, `friends`도 `[]`이어야 한다. 쓰기(`POST /rest/v1/trips`)와 확정 함수 호출(`POST /rest/v1/rpc/finalize_trip`)은 거절되어야 한다. 정확한 상태 코드와 오류 본문은 아직 확인하지 않았다.
 
 같은 요청을 service role 키로 보내면 행이 보인다. 이것으로 "데이터는 있지만 익명 키로는 안 보인다"를 함께 보여 줄 수 있다.

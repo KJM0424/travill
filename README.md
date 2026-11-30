@@ -1,6 +1,6 @@
 # Travill · 링크 하나로 함께 보는 여행 정산
 
-여행 영수증을 AI로 읽고, 일행이 링크 하나로 함께 보는 정산 서비스다. 총무가 영수증을 올리면 친구들이 같은 링크에서 자기 몫을 확인하고, 빠진 결제를 표시하고, 송금 완료를 남긴다. 로그인은 선택이다. 로그인하면 여행이 계정에 남고, 초대와 알림을 받는다.
+여행 영수증을 AI로 읽고, 일행이 링크 하나로 함께 보는 정산 서비스다. 총무가 영수증을 올리면 친구들이 같은 링크에서 자기 몫을 확인하고, 빠진 결제를 표시한다. 정산이 끝나면 보내는 사람은 버튼 하나로 받는 사람의 계좌와 금액을 복사하고 송금 앱을 연다. 로그인은 선택이다. 로그인하면 여행과 받을 계좌가 계정에 남고, 친구와 알림을 쓴다.
 
 | | |
 |---|---|
@@ -27,31 +27,44 @@
 | 화면 | Streamlit | Next.js(App Router, TypeScript, Tailwind) |
 | 저장 | 없음(정산 파일 내려받기) | Supabase(Postgres) |
 | 쓰는 사람 | 총무 혼자 | 총무 링크와 친구 링크. 로그인은 선택 |
-| 계정 | 없음 | 이메일 로그인, 내 여행, 계정으로 초대, 앱 안 알림 |
+| 계정 | 없음 | 이메일 로그인, 내 여행, 친구, 계정으로 연결, 앱 안 알림 |
 | 영수증 인식 | Gemini(배포판) | Claude(`claude-haiku-5-5`) |
 | 영수증 올리기 | 파일 고르기 | 파일 고르기, 폰 카메라로 바로 찍기 |
-| 송금 | 메시지·계좌 복사 | 메시지·계좌 복사, 토스 송금 링크, "보냈어요" 표시, 재촉하기 |
-| 뺀 것 | - | 회비형 정산, 지도와 여행 돌아보기 |
+| 받을 계좌 | 총무 계좌 하나 | 사람마다. 로그인한 사람은 계정에 저장해 다음 여행에 자동으로 들어간다 |
+| 송금 | 메시지·계좌 복사 | "보내기" 버튼 하나로 계좌·금액 복사와 송금 앱 열기, 돌아오면 "보냈어요" 확인, 재촉하기 |
+| 공유 | - | 카카오톡으로 초대 보내기(폰의 공유 시트), 링크 복사 |
+| 뺀 것 | - | 회비형 정산, 지도와 여행 돌아보기, 예시 여행 |
 
 정산 계산 코드(`backend/core/`)는 1차에서 그대로 가져왔다.
 
 ## 쓰는 흐름
 
+첫 화면
+- 로그인 전: 그림 한 장(`web/public/hero.webp`, 사용자가 이미지 생성 도구로 만들었다)과 3단계 설명.
+- 로그인 뒤: "{이름}님, 어떤 여행을 정산할까요?" 인사, **지금 할 일**(받을 계좌 등록, 보낼 돈이 남은 여행, 아직 확정하지 않은 내 여행), **내 여행**, **지난 여행**, **알림**.
+
 총무
-1. 여행 이름, 날짜, 함께한 사람, 총무, 총무 계좌를 넣어 여행을 만든다. 로그인한 채 만들면 계정에 남는다.
-2. 영수증 사진을 여러 장 고르거나 폰 카메라로 찍는다. 화면이 3장씩 동시에 올리고, AI가 가게 이름·결제 시각·금액을 읽어 결제를 만든다.
+1. 여행 이름, 날짜, 함께한 사람, 총무를 넣어 여행을 만든다. 로그인한 상태면 내 이름이 일행에 미리 들어가고, 친구 중에서 일행을 고를 수 있다. 총무의 받을 계좌와 토스 아이디는 선택이다.
+2. 영수증 사진을 여러 장 고르거나 폰 카메라로 바로 찍는다. 화면이 3장씩 동시에 올리고, AI가 가게 이름·결제 시각·금액을 읽어 결제를 만든다.
 3. 결제 내역을 확인하고 금액, 결제한 사람, 참여자, 제외를 고친다. 영수증이 없는 결제는 직접 더한다.
-4. 공유 탭에서 친구용 링크를 복사해 보낸다. 가입한 친구는 `계정으로 초대`(이메일, 또는 함께 갔던 사람)로 묶을 수 있다. 친구 링크가 샜으면 `링크 다시 만들기`로 예전 링크를 막는다.
-5. 정산 탭에서 정산을 확정한다. 확정 뒤에는 송금마다 보냈는지 확인하고, 안 보낸 사람에게 `재촉하기`를 누른다(계정에 묶인 사람만).
+4. 공유 탭에서 `카카오톡으로 초대 보내기`(폰의 공유 시트, 없으면 메시지 복사)나 `링크만 복사`로 친구 링크를 보낸다. 가입한 친구는 `가입한 친구를 계정으로 연결`로 묶는다(메일은 보내지 않는다). 친구 링크가 샜으면 `링크 다시 만들기`로 예전 링크를 막는다.
+5. 정산 탭에서 정산을 확정한다. 확정 뒤에는 송금마다 보냈는지 확인한다. 안 보낸 사람에게는 `재촉하기`(앱 알림, 계정에 묶인 사람만)나 `카톡으로 요청`(메시지)을 쓴다.
 
 친구
 1. 링크를 열고 내 이름을 고른다(브라우저에 기억한다). 로그인한 상태면 그 일행이 내 계정에 묶인다.
 2. 내가 낼 돈을 확인하고, 함께하지 않은 결제에 `빠졌어요`를 누른다(확정 전에만).
-3. 확정 뒤 보낼 돈을 확인하고 `토스로 보내기`(폰에서만), `계좌 복사`, `메시지 복사` 중 하나로 송금한 뒤 `보냈어요`를 누른다.
+3. 받을 돈이 있으면 내 받을 계좌를 넣는다. 로그인했으면 계정에 저장돼 다음 여행에 자동으로 들어간다.
+
+송금(이 서비스의 핵심)
+1. 확정 뒤 보내는 사람에게 `{받는 사람}님께 {금액}` 줄과 보내기 버튼이 하나씩 뜬다.
+2. 버튼을 누르면 받는 사람의 은행, 계좌번호, 금액이 클립보드에 복사되고 토스나 카카오뱅크를 여는 시트가 열린다. 받는 사람의 토스 아이디가 있으면 `https://toss.me/{아이디}`를 연다.
+3. 송금 앱에 갔다 돌아오면 "송금을 마쳤나요?"를 묻는다. 답하면 `보냈어요`로 표시된다.
+4. 받는 사람이 계좌를 넣지 않았으면 버튼 대신 `계좌 알려 달라고 하기`(메시지)가 뜬다.
 
 로그인한 사람
-- 첫 화면에 **내 여행**(내 차액 또는 남은 송금 건수, 상태)과 **알림**이 뜬다. 링크 없이 여행을 연다.
-- 알림은 초대, 정산 확정, 확정 취소, 송금 완료, 송금 재촉 다섯 가지다. 머리말의 개수는 30초마다 다시 받는다.
+- `/me` 내 정보 화면에서 받을 계좌, 친구, 로그아웃을 다룬다.
+- 친구는 이메일로 등록하면 서로 친구가 된다(요청·수락 없음).
+- 알림은 초대, 정산 확정, 확정 취소, 송금 완료, 송금 재촉, 받을 계좌 바뀜, 친구 등록 일곱 가지다. 머리말의 개수는 30초마다 다시 받는다.
 
 여행 화면은 5초마다, 그리고 화면으로 돌아올 때 다시 불러온다. 친구가 누른 `빠졌어요`가 총무 화면에 따로 새로 고치지 않아도 보인다. 무료 서버가 잠들어 요청이 오래 걸리면 화면 위에 "서버를 깨우는 중이에요" 안내가 뜬다.
 
@@ -80,9 +93,9 @@ web/ (Next.js, Vercel)  ──HTTPS──▶  backend/ (FastAPI, Render)  ──
 | `backend/app/errors.py` | `AppError(status_code, error_code, message)` |
 | `backend/app/auth.py` | `x-trip-token` → 역할. 토큰은 SHA-256 해시로만 비교 |
 | `backend/app/identity.py` | 로그인. Supabase Auth 호출과 메모리 구현, 가입·로그인 요청 제한 |
-| `backend/app/accounts_service.py` | 내 여행, 계정에 저장, 초대, 함께 갔던 사람, 알림, 재촉 |
+| `backend/app/accounts_service.py` | 내 여행, 계정에 저장, 초대, 함께 갔던 사람, 친구, 알림, 재촉 |
 | `backend/app/schemas.py` | 요청·응답 모델 |
-| `backend/app/service.py` | 저장된 행과 `core.schema.Trip` 사이 변환, 정산 계산, `TripView` 조립, 상태 규칙, 토스 송금 링크 |
+| `backend/app/service.py` | 저장된 행과 `core.schema.Trip` 사이 변환, 정산 계산, `TripView` 조립, 상태 규칙, 사람별 받을 계좌와 잠금, 송금 정보(`transfers[].pay`) |
 | `backend/app/warmup.py` | 서버가 뜰 때 첫 인식에서 하던 준비를 미리 한다 |
 | `backend/app/repo/` | 저장소 계약(`base.py`), 메모리 구현(`memory.py`), Supabase REST 구현(`supabase.py`) |
 | `backend/app/routers/` | `trips`, `expenses`, `transfers`, `receipts`, `accounts` |
@@ -91,10 +104,10 @@ web/ (Next.js, Vercel)  ──HTTPS──▶  backend/ (FastAPI, Render)  ──
 | `backend/prompts/` | 인식 프롬프트 `v1.md`, `v2.md` |
 | `backend/eval/` | 생성 영수증 13장, 사진 영수증 5장, 정답표, 측정 스크립트, 결과 요약, 예시 여행 |
 | `backend/tests/` | pytest |
-| `web/app/` | 첫 화면(`/`), 여행 만들기(`/new`), 여행 화면(`/t/[tripId]`), 로그인(`/login`), 가입(`/signup`), PWA manifest |
-| `web/components/` | 총무 화면(`AdminView`), 친구 화면(`MemberView`), 결제 내역 탭(`ExpensesTab`), 내 여행과 알림(`MyHome`), 머리말 계정 표시(`AccountBadge`), 서버 깨우기 안내(`WakingBanner`) |
-| `web/lib/` | API 클라이언트(`api.ts`), 가짜 API(`fake-api.ts`), 토큰 주소(`link.ts`), 로그인 세션(`session.ts`), 브라우저 기억(`local.ts`) |
-| `supabase/` | `001_init.sql`(테이블, RLS, 확정 함수), `002_add_expenses.sql`(결제 넣기 함수), `003_accounts.sql`(계정, 알림) |
+| `web/app/` | 첫 화면(`/`), 여행 만들기(`/new`), 여행 화면(`/t/[tripId]`), 로그인(`/login`), 가입(`/signup`), 내 정보(`/me`), PWA manifest |
+| `web/components/` | 총무 화면(`AdminView`), 친구 화면(`MemberView`), 결제 내역 탭(`ExpensesTab`), 내 여행과 알림(`MyHome`), 머리말 계정 표시(`AccountBadge`), 송금 한 건(`SendTransfer`), 받을 계좌 입력(`PayoutForm`), 첫 화면 그림(`HeroImage`), 서버 깨우기 안내(`WakingBanner`) |
+| `web/lib/` | API 클라이언트(`api.ts`), 가짜 API(`fake-api.ts`), 토큰 주소(`link.ts`), 로그인 세션(`session.ts`), 브라우저 기억(`local.ts`), 송금 앱 주소(`apps.ts`), 토스 아이디(`toss.ts`), 공유 시트(`share.ts`) |
+| `supabase/` | `001_init.sql`(테이블, RLS, 확정 함수), `002_add_expenses.sql`(결제 넣기 함수), `003_accounts.sql`(계정, 알림), `004_member_payout.sql`(사람별 받을 계좌), `005_payout_changed.sql`, `006_friends.sql`(친구) |
 
 ### API
 
@@ -103,9 +116,9 @@ web/ (Next.js, Vercel)  ──HTTPS──▶  backend/ (FastAPI, Render)  ──
 | 메서드와 경로 | 권한 | 설명 |
 |---|---|---|
 | `GET /health` | 없음 | 상태, 인식기, 프롬프트 버전 |
-| `POST /api/trips` | 없음(로그인하면 주인으로 기록) | 여행 만들기. 토큰 두 개를 한 번만 돌려준다 |
+| `POST /api/trips` | 없음(로그인하면 주인으로 기록) | 여행 만들기. 토큰 두 개를 한 번만 돌려준다. 로그인했으면 `me`(내 일행 이름)와 `member_users`(친구에서 고른 일행)를 받는다 |
 | `POST /api/demo-trip` | 없음 | 예시 여행을 하나 복사해 만든다(화면에서는 쓰지 않는다) |
-| `GET /api/trips/{trip_id}` | 둘 다 | `TripView`(여행, 사람, 결제, 중복 의심, 사람별 차액, 송금과 토스 링크, 확정 준비 사유) |
+| `GET /api/trips/{trip_id}` | 둘 다 | `TripView`(여행, 사람, 결제, 중복 의심, 사람별 차액, 사람별 받을 계좌, 송금과 송금 정보, 확정 준비 사유) |
 | `POST /api/trips/{trip_id}/receipts` | 총무 | 사진 한 장(`file`)을 읽어 결제를 만든다 |
 | `POST /api/trips/{trip_id}/expenses` | 총무 | 결제 직접 추가 |
 | `PATCH /api/trips/{trip_id}/expenses/{expense_id}` | 총무 | 결제 수정 |
@@ -115,10 +128,16 @@ web/ (Next.js, Vercel)  ──HTTPS──▶  backend/ (FastAPI, Render)  ──
 | `POST /api/trips/{trip_id}/reopen` | 총무 | 확정 취소(송금 표시도 지워진다) |
 | `POST /api/trips/{trip_id}/transfers/{transfer_id}/sent` | 둘 다 | 송금 완료 표시 `{"sent": true}` |
 | `POST /api/trips/{trip_id}/share-token` | 총무 | 친구 링크 다시 만들기. 예전 친구 링크는 바로 404 |
+| `PATCH /api/trips/{trip_id}/payout` | 총무 | 총무 일행의 받을 계좌 |
+| `PUT /api/trips/{trip_id}/members/{member_id}/payout` | 둘 다 | 그 일행의 받을 계좌. 계정에 묶인 일행은 본인과 총무만(403 `PAYOUT_LOCKED`) |
 | `POST /api/auth/signup` | 없음 | 가입. 확인 메일 없이 바로 로그인 |
 | `POST /api/auth/login` | 없음 | 로그인 |
 | `POST /api/auth/refresh` | 없음 | 세션 갱신 |
 | `GET /api/me` | 로그인 | 내 정보, 읽지 않은 알림 수, 내 여행(최대 50개) |
+| `PUT /api/me/payout` | 로그인 | 계정의 기본 받을 계좌 |
+| `GET /api/me/friends` | 로그인 | 친구 목록 |
+| `POST /api/me/friends` | 로그인 | 이메일로 친구 등록(서로 친구, 상대에게 알림) |
+| `DELETE /api/me/friends/{user_id}` | 로그인 | 친구 지우기(양쪽에서) |
 | `GET /api/me/contacts` | 로그인 | 함께 갔던 사람(이메일은 가려서) |
 | `GET /api/me/notifications` | 로그인 | 최근 알림 50개 |
 | `POST /api/me/notifications/read` | 로그인 | 모두 읽음 |
@@ -182,7 +201,7 @@ cd web && npm test                         # vitest
 cd web && npm run build
 ```
 
-2026-12-01 이 저장소에서 백엔드 pytest 280개가 통과했다(`live` 1개는 건너뜀). 화면 vitest는 47개가 통과했다.
+2026-12-01 이 저장소에서 백엔드 pytest 326개가 통과했다(`live` 1개는 건너뜀). 화면 vitest는 60개가 통과했다.
 
 ### 측정
 
@@ -199,7 +218,7 @@ cd backend
 
 실제로 한 절차다.
 
-1. Supabase: SQL Editor에서 `supabase/001_init.sql`, `002_add_expenses.sql`, `003_accounts.sql`을 차례로 실행한다.
+1. Supabase: SQL Editor에서 `supabase/001_init.sql`부터 `006_friends.sql`까지 여섯 파일을 번호 순서대로 실행한다.
 2. Render(백엔드): Root Directory `backend`, Build `pip install -r requirements.txt`, Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. 환경 변수 `PYTHON_VERSION=3.14.6`, `ANTHROPIC_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LOG_HMAC_KEY`, `WEB_ORIGINS`(화면 주소), `RECOGNIZER_TIMEOUT_S=35`.
 3. Vercel(화면): Root Directory `web`, 환경 변수 `NEXT_PUBLIC_API_BASE`(백엔드 주소).
 
@@ -283,10 +302,11 @@ v2 정확도는 1차의 로컬 모델과 같다(92.3%). 나아진 것은 정확�
 | 401 | `INVALID_CREDENTIALS` | 이메일이나 비밀번호가 틀림 |
 | 401 | `SESSION_EXPIRED` | 로그인 세션이 틀리거나 만료 |
 | 403 | `ADMIN_ONLY` | 친구 권한으로 총무 기능 |
-| 403 | `DEMO_READ_ONLY_UPLOAD` | 예시 여행에 사진 올리기 |
+| 403 | `PAYOUT_LOCKED` | 계정에 묶인 일행의 받을 계좌를 본인·총무가 아닌 사람이 바꾸려 함 |
+| 403 | `DEMO_READ_ONLY_UPLOAD` | 예시 여행에 사진 올리기(화면에서는 예시 여행을 쓰지 않는다) |
 | 404 | `TRIP_NOT_FOUND` | 여행이 없거나 토큰이 틀림(둘을 구분하지 않는다) |
 | 404 | `EXPENSE_NOT_FOUND`, `MEMBER_NOT_FOUND`, `TRANSFER_NOT_FOUND` | 없는 결제·사람·송금 |
-| 404 | `USER_NOT_FOUND` | 초대할 계정이 없음 |
+| 404 | `USER_NOT_FOUND` | 연결하거나 친구로 등록할 계정이 없음 |
 | 404 | `NOT_FOUND` | 없는 경로 |
 | 405 | `METHOD_NOT_ALLOWED` | 지원하지 않는 메서드 |
 | 409 | `TRIP_FINALIZED` | 확정 뒤 결제·참여 수정 |
@@ -297,14 +317,15 @@ v2 정확도는 1차의 로컬 모델과 같다(92.3%). 나아진 것은 정확�
 | 409 | `EMAIL_TAKEN` | 이미 가입한 이메일 |
 | 409 | `ALREADY_OWNED`, `MEMBER_TAKEN` | 다른 계정이 이미 주인이거나 그 일행에 묶여 있음 |
 | 409 | `NOT_LINKED`, `ALREADY_SENT` | 재촉할 사람이 계정에 묶여 있지 않음, 이미 보낸 송금 |
+| 409 | `SELF_FRIEND` | 자기 자신을 친구로 등록 |
 | 413 | `IMAGE_TOO_LARGE` | 사진 10MB 초과 |
 | 415 | `UNSUPPORTED_IMAGE` | JPEG, PNG, WebP, HEIC가 아님 |
 | 422 | `INVALID_REQUEST` | 형식 오류 |
 | 422 | `NOT_RECEIPT`, `FOREIGN_CURRENCY`, `AMOUNT_NOT_FOUND` | 인식 결과로 결제를 만들 수 없음 |
-| 429 | `RATE_LIMITED` | 사진: IP당 분당 10장, 여행당 30장, 서버 하루 300장(기본). 가입·로그인: IP당 분당 10회. 재촉: 같은 송금 10분에 한 번 |
+| 429 | `RATE_LIMITED` | 사진: IP당 분당 10장, 여행당 30장, 서버 하루 300장(기본). 가입·로그인·친구 등록: IP당 분당 10회. 재촉: 같은 송금 10분에 한 번 |
 | 500 | `INTERNAL_ERROR` | 처리하지 못한 예외. 로그에는 예외 종류, 위치, `request_id`만 남긴다 |
 | 503 | `RECOGNIZER_FAILED` | 인식기 실패, 시간 초과, 키 없음 |
-| 503 | `AUTH_UNAVAILABLE`, `ACCOUNTS_NOT_READY` | Supabase Auth 호출 실패, `003_accounts.sql` 미실행 |
+| 503 | `AUTH_UNAVAILABLE`, `ACCOUNTS_NOT_READY` | Supabase Auth 호출 실패, 003·004·006 SQL 미실행(그 기능만) |
 
 외부 호출의 시간제한: Claude 20초(배포 35초, 재시도 0), Supabase 10초, 인식 기록 쓰기 2초. 인식 기록과 알림 쓰기가 실패해도 원래 요청은 성공이다.
 
@@ -324,11 +345,14 @@ v2 정확도는 1차의 로컬 모델과 같다(92.3%). 나아진 것은 정확�
 - 친구가 고른 이름을 서버가 확인하지 않는다. 공유 링크를 아는 사람은 누구의 참여 표시든 바꿀 수 있다. 링크가 샜으면 총무가 친구 링크를 다시 만들어 막는다.
 - 총무 링크를 잃어버리면 복구할 수 없다. 로그인한 채 만들었거나 계정에 저장한 여행은 내 여행에서 다시 연다.
 - 로그인하지 않으면 공유 링크와 총무 링크는 여행을 만든 브라우저에서만 다시 볼 수 있다(`localStorage`에 기억한다).
-- 토스 송금 링크(`supertoss://send?...`)의 주소 형식은 공식 문서로 확인하지 못했다. 폰에서만 버튼을 보이고 계좌 복사를 함께 둔다.
-- 알림은 앱 안 목록뿐이다. 푸시와 카카오톡 메시지는 없다. 재촉은 계정에 묶인 사람에게만 간다.
-- 송금 계좌는 총무 계좌 하나뿐이다.
+- 앱이 대신 송금하지 않는다. 실제로 보냈는지 서버가 확인할 수 없고, 보내는 사람의 "보냈어요"에 기댄다.
+- 토스·카카오뱅크 앱을 여는 주소(`supertoss://`, `kakaobank://`)와 토스가 복사한 계좌를 알아보는지는 공식 문서로 확인하지 못했고, 실제 폰에서도 확인하지 못했다. 계좌와 금액을 먼저 복사해 두므로 앱이 안 열리면 붙여 넣어 보낸다.
+- `https://toss.me/{아이디}` 주소에 금액을 붙이는 방법은 확인하지 못했다. 금액은 복사한 값으로 넣는다.
+- 계정에 묶이지 않은 일행의 받을 계좌는 공유 링크를 아는 사람이 바꿀 수 있다. 확정 뒤 바뀌면 계정에 묶인 보낼 사람과 주인에게만 `payout_changed` 알림이 간다.
+- 알림은 앱 안 목록뿐이다. 푸시는 없다. 재촉 알림은 계정에 묶인 사람에게만 가고, 나머지는 `카톡으로 요청` 메시지를 직접 보낸다.
 - 사진은 Claude API로 나간다. 사진 속 카드번호를 자동으로 가리지 않는다(추출하지 않을 뿐이다).
 - 요청 제한과 세션 검증 캐시는 서버 메모리에 있어 재시작하면 초기화된다.
+- 사람별 받을 계좌와 친구의 전체 흐름은 배포 서버에서 아직 확인하지 못했다(로컬 서버와 가짜 데이터로 확인했다).
 - 평가셋은 생성 영수증 13장과 사진 5장이고, 프롬프트를 생성 영수증을 보고 고쳤다.
 - 배포 서버에서 한 장 요청은 4.6~5.5초이고, 인식 외의 2~3초는 원인을 확인하지 못했다.
 
@@ -350,6 +374,8 @@ v2 정확도는 1차의 로컬 모델과 같다(92.3%). 나아진 것은 정확�
 | 영수증 인식 | Claude Opus 5.5 작업자. 인식 자체는 Claude Haiku 5.5 | `backend/prompts/v2.md` | - |
 | 화면 | Claude Opus 5.5 작업자 | `docs/design.md` 9장 | - |
 | 계정 기능 | Claude Opus 5.5 작업자, 설계는 Claude Fable | `docs/design-accounts.md` | 결제가 아니라 송금, 로그인과 알림을 넣기 |
+| 송금, 받을 계좌, 친구 | Claude Opus 5.5 작업자, 설계는 Claude Fable | `docs/design-accounts.md` 5-1, 5-2장 | 송금이 핵심(버튼 하나로 최대한 바로), 계좌·친구를 내 정보에, 카카오톡 메시지로 초대 |
+| 첫 화면 그림 | 사용자가 이미지 생성 도구로 만듦 | - | 그림을 넣기 |
 | 정산 계산 core | 1차 프로젝트에서 가져옴 | - | - |
 
 AI가 틀린 점과 고친 과정은 [`docs/ai-log.md`](docs/ai-log.md)에 있다.

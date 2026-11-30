@@ -1,14 +1,17 @@
 # DB
 
-Supabase(Postgres). 정의는 `supabase/`의 SQL 세 개에 있다. 새 프로젝트의 SQL Editor에서 차례로 실행한다.
+Supabase(Postgres). 정의는 `supabase/`의 SQL 여섯 개에 있다. 새 프로젝트의 SQL Editor에서 차례로 실행한다.
 
 | 파일 | 내용 |
 |---|---|
 | [`001_init.sql`](supabase/001_init.sql) | 여섯 테이블, 인덱스, RLS, 확정 함수 두 개 |
 | [`002_add_expenses.sql`](supabase/002_add_expenses.sql) | 결제와 참여자를 한 번에 넣는 함수 `add_expenses` |
 | [`003_accounts.sql`](supabase/003_accounts.sql) | 계정: `profiles`, `notifications` 테이블, `trips.owner_user_id`, `members.user_id` 열. `if not exists`로 써서 여러 번 실행해도 된다 |
+| [`004_member_payout.sql`](supabase/004_member_payout.sql) | 사람별 받을 계좌: `members.payout`, `profiles.payout` 열. 예전 여행의 `trips.payout`을 총무 일행의 `members.payout`으로 옮긴다 |
+| [`005_payout_changed.sql`](supabase/005_payout_changed.sql) | 알림 종류에 `payout_changed`를 더한다 |
+| [`006_friends.sql`](supabase/006_friends.sql) | `friends` 테이블, 알림 종류에 `friend_added`를 더한다 |
 
-002가 없으면 백엔드는 결제와 참여자를 두 번에 나눠 넣는다. 003이 없으면 계정 기능만 503 `ACCOUNTS_NOT_READY`이고 나머지는 동작한다.
+002가 없으면 백엔드는 결제와 참여자를 두 번에 나눠 넣는다. 003이 없으면 계정 기능만 503 `ACCOUNTS_NOT_READY`이고 나머지는 동작한다. 004가 없으면 총무 계좌만 동작하고 사람별·계정 계좌 저장만 503이다. 006이 없으면 친구 기능만 503이다. 004~006도 여러 번 실행해도 결과가 같다.
 
 ## 테이블
 
@@ -20,10 +23,10 @@ Supabase(Postgres). 정의는 `supabase/`의 SQL 세 개에 있다. 새 프로�
 | `name` | text | 여행 이름 |
 | `start_date`, `end_date` | date | `end_date >= start_date` 검사 |
 | `leader_member_id` | uuid | 총무. `members`와 순환 참조를 피하려고 외래 키를 두지 않았다. 백엔드가 같은 요청에서 만든다 |
-| `payout` | jsonb | 총무 계좌(`bank`, `account_number`, `account_holder`). 없어도 된다 |
+| `payout` | jsonb | 총무 계좌(`bank`, `account_number`, `account_holder`). 없어도 된다. 004가 예전 값을 총무 일행의 `members.payout`으로 옮긴다(이 열은 지우지 않는다) |
 | `status` | text | `open` 또는 `finalized`. 기본 `open` |
 | `admin_token_hash`, `share_token_hash` | text unique | 총무·친구 토큰의 SHA-256 해시. 원문은 저장하지 않는다 |
-| `is_demo` | boolean | 예시 여행이면 true. 사진을 올릴 수 없다 |
+| `is_demo` | boolean | 예시 여행이면 true. 사진을 올릴 수 없다. 화면에서는 예시 여행을 더 쓰지 않는다 |
 | `owner_user_id` | uuid null | 003에서 더함. 로그인한 채 만들었거나 총무 링크로 계정에 저장한 사람(Supabase Auth 사용자 id). 외래 키 없음 |
 | `created_at` | timestamptz | |
 
@@ -36,6 +39,7 @@ Supabase(Postgres). 정의는 `supabase/`의 SQL 세 개에 있다. 새 프로�
 | `name` | text | `(trip_id, name)` 유일 |
 | `position` | int | 사람 목록의 순서. 백엔드가 이 값으로 정렬한다 |
 | `user_id` | uuid null | 003에서 더함. 이 일행이 묶인 계정. `(trip_id, user_id)`는 널이 아닐 때 유일하다(한 여행에서 한 계정은 일행 한 명에만 묶인다) |
+| `payout` | jsonb null | 004에서 더함. 이 사람의 받을 계좌(`bank`, `account_number`, `account_holder`, `toss_id`, 저장 시각 `updated_at`). 계정에 묶인 일행은 본인과 총무만 바꾼다 |
 
 ### `expenses` 결제
 
@@ -95,6 +99,7 @@ Supabase(Postgres). 정의는 `supabase/`의 SQL 세 개에 있다. 새 프로�
 |---|---|---|
 | `user_id` | uuid pk | Supabase Auth 사용자 id |
 | `email` | text unique | 소문자로 바꿔 저장 |
+| `payout` | jsonb null | 004에서 더함. 계정의 기본 받을 계좌. 계정이 일행에 묶일 때 그 일행의 계좌가 비어 있으면 복사한다 |
 | `display_name` | text | 화면에 보일 이름 |
 | `created_at` | timestamptz | |
 
@@ -107,10 +112,20 @@ Supabase(Postgres). 정의는 `supabase/`의 SQL 세 개에 있다. 새 프로�
 | `id` | uuid pk | |
 | `user_id` | uuid | 받는 계정 |
 | `trip_id` | uuid fk → `trips` null | |
-| `kind` | text | `invited`, `finalized`, `reopened`, `sent`, `reminder` |
+| `kind` | text | `invited`, `finalized`, `reopened`, `sent`, `reminder`, `payout_changed`(005), `friend_added`(006) |
 | `message` | text | 서버가 만든 문장. 화면은 글자로만 표시한다 |
 | `created_at` | timestamptz | |
 | `read_at` | timestamptz null | 읽은 시각 |
+
+### `friends` 친구 (006)
+
+| 열 | 타입 | 설명 |
+|---|---|---|
+| `user_id` | uuid | 계정 |
+| `friend_user_id` | uuid | 친구 계정. pk는 `(user_id, friend_user_id)` |
+| `created_at` | timestamptz | |
+
+요청·수락이 없다. 이메일로 등록하면 서로 친구가 되고, 지울 때도 양쪽에서 지운다(`backend/app/accounts_service.py`).
 
 ## 관계
 
@@ -122,7 +137,7 @@ trips 1 ─── n transfers (from_member_id, to_member_id ──▶ members)
 trips 1 ─── n recognition_logs
 trips 1 ─── n notifications
 
-profiles.user_id ··· trips.owner_user_id, members.user_id, notifications.user_id  (외래 키 없음)
+profiles.user_id ··· trips.owner_user_id, members.user_id, notifications.user_id, friends.user_id, friends.friend_user_id  (외래 키 없음)
 ```
 
 - 외래 키는 모두 `on delete cascade`다. 여행을 지우면 딸린 행이 모두 지워진다.
@@ -132,7 +147,7 @@ profiles.user_id ··· trips.owner_user_id, members.user_id, notifications.user
 
 ## RLS 방침
 
-- 여덟 테이블 모두(001의 여섯, 003의 `profiles`, `notifications`) `enable row level security`를 켰다.
+- 아홉 테이블 모두(001의 여섯, 003의 `profiles`, `notifications`, 006의 `friends`) `enable row level security`를 켰다.
 - 정책(policy)은 하나도 만들지 않았다. 그래서 익명(anon) 키와 로그인 사용자(authenticated) 키로는 어떤 행도 읽거나 쓸 수 없다.
 - 백엔드만 service role 키(`SUPABASE_SERVICE_ROLE_KEY`)로 부른다. service role은 RLS를 건너뛴다. 이 키는 Render 환경 변수에만 둔다.
 - 화면(`web/`)은 Supabase를 직접 부르지 않는다. 로그인도 백엔드가 Supabase Auth를 대신 부른다. 권한 검사(토큰이나 세션 → 역할)는 백엔드 한곳에서 한다.
@@ -158,7 +173,7 @@ profiles.user_id ··· trips.owner_user_id, members.user_id, notifications.user
 export SUPABASE_URL=...        # 프로젝트 주소
 export SUPABASE_ANON_KEY=...   # Project Settings > API의 anon 키
 
-for t in trips members expenses expense_participants transfers recognition_logs profiles notifications; do
+for t in trips members expenses expense_participants transfers recognition_logs profiles notifications friends; do
   printf '%s ' "$t"
   curl -s "$SUPABASE_URL/rest/v1/$t?select=*&limit=1" \
     -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY"
