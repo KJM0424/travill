@@ -6,12 +6,28 @@ import { dayLabel, won } from "@/lib/format";
 import { loadMe, saveMe, subscribeLocal } from "@/lib/local";
 import type { TripCtx } from "./TripScreen";
 import { Button, CopyButton, Empty, Loading, Notice, Tag } from "./ui";
+import LoginHint from "./LoginHint";
+import { useSession } from "@/lib/account";
 
 export default function MemberView({ ctx }: { ctx: TripCtx }) {
-  const { view, tripId } = ctx;
+  const { view, tripId, token, run, toast } = ctx;
+  const session = useSession();
   // 서버 렌더에서는 undefined라 아직 모르는 상태로 둔다.
   const saved = useSyncExternalStore(subscribeLocal, () => loadMe(tripId), () => undefined);
-  const me = saved === undefined ? undefined : saved && view.members.some((m) => m.id === saved) ? saved : null;
+  // 계정에 묶인 일행이 있으면 그 이름이 먼저다.
+  const me =
+    saved === undefined
+      ? undefined
+      : (view.my_member_id ?? (saved && view.members.some((m) => m.id === saved) ? saved : null));
+
+  async function choose(id: string) {
+    saveMe(tripId, id);
+    // 로그인한 채 친구 링크로 들어왔으면 고른 이름을 내 계정에 묶는다.
+    if (session && token && view.my_member_id !== id) {
+      const ok = await run((api) => api.claim(tripId, token, id));
+      if (ok) toast("이 여행을 내 계정에 저장했어요");
+    }
+  }
 
   if (me === undefined) return <Loading />;
   if (me === null) {
@@ -24,11 +40,11 @@ export default function MemberView({ ctx }: { ctx: TripCtx }) {
             <li key={m.id} className="border-b border-line">
               <button
                 type="button"
-                onClick={() => saveMe(tripId, m.id)}
+                onClick={() => choose(m.id)}
                 className="flex min-h-14 w-full items-center justify-between text-left text-[17px] font-medium active:bg-surface"
               >
                 {m.name}
-                <span className="text-[15px] font-normal text-accent">고르기</span>
+                <span className="text-[15px] font-normal text-accent">{m.linked ? "연결됨" : "고르기"}</span>
               </button>
             </li>
           ))}
@@ -36,10 +52,19 @@ export default function MemberView({ ctx }: { ctx: TripCtx }) {
       </section>
     );
   }
-  return <MyPage ctx={ctx} me={me} onChangeMe={() => saveMe(tripId, null)} />;
+  return (
+    <>
+      <MyPage ctx={ctx} me={me} onChangeMe={view.my_member_id ? undefined : () => saveMe(tripId, null)} />
+      {!session && token && (
+        <div className="px-5 pb-8">
+          <LoginHint />
+        </div>
+      )}
+    </>
+  );
 }
 
-function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe: () => void }) {
+function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?: () => void }) {
   const { view, tripId, token, run, toast } = ctx;
   const [busy, setBusy] = useState<string | null>(null);
   const name = new Map(view.members.map((m) => [m.id, m.name]));
@@ -108,9 +133,11 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe:
         <p className="text-[15px] text-ink-2">
           <span className="font-semibold text-ink">{name.get(me)}</span>님의 정산
         </p>
-        <button type="button" onClick={onChangeMe} className="-mr-2 min-h-11 px-2 text-[15px] text-accent">
-          이름 바꾸기
-        </button>
+        {onChangeMe && (
+          <button type="button" onClick={onChangeMe} className="-mr-2 min-h-11 px-2 text-[15px] text-accent">
+            이름 바꾸기
+          </button>
+        )}
       </div>
 
       <section className="mt-4 border-b border-line pb-6">
