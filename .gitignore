@@ -1,0 +1,12 @@
+.env
+.env.local
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.next/
+backend/eval/images/real/
+backend/eval/results/*.json
+.DS_Store
+.vercel

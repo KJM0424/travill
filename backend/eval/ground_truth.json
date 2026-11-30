@@ -1,0 +1,156 @@
+[
+  {
+    "file": "real/r01.jpg",
+    "source": "real",
+    "kind": "food",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "흑돼지명가",
+      "paid_at": "2026-10-11T19:42",
+      "total_amount": 96000
+    }
+  },
+  {
+    "file": "synthetic/s01.png",
+    "source": "synthetic",
+    "kind": "lodging",
+    "expected": {
+      "doc_type": "booking_capture",
+      "merchant_name": "브라운캐빈",
+      "paid_at": "2026-09-28",
+      "total_amount": 180000
+    }
+  },
+  {
+    "file": "synthetic/s02.png",
+    "source": "synthetic",
+    "kind": "lodging",
+    "expected": {
+      "doc_type": "booking_capture",
+      "merchant_name": "호텔더본 제주",
+      "paid_at": "2026-10-11",
+      "total_amount": 120000
+    }
+  },
+  {
+    "file": "synthetic/s03.png",
+    "source": "synthetic",
+    "kind": "transport",
+    "expected": {
+      "doc_type": "booking_capture",
+      "merchant_name": "제일렌트카 공항점",
+      "paid_at": "2026-10-10",
+      "total_amount": 120000
+    }
+  },
+  {
+    "file": "synthetic/s04.png",
+    "source": "synthetic",
+    "kind": "food",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "삼대전통고기국수",
+      "paid_at": "2026-10-10T12:31",
+      "total_amount": 40500
+    }
+  },
+  {
+    "file": "synthetic/s05.png",
+    "source": "synthetic",
+    "kind": "mart",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "애월농협하나로마트",
+      "paid_at": "2026-10-10T18:05",
+      "total_amount": 24480
+    }
+  },
+  {
+    "file": "synthetic/s06.png",
+    "source": "synthetic",
+    "kind": "food",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "섭지해녀의집",
+      "paid_at": "2026-10-12T11:40",
+      "total_amount": 40000
+    }
+  },
+  {
+    "file": "synthetic/s07.png",
+    "source": "synthetic",
+    "kind": "food",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "중문생선구이 중문본점",
+      "paid_at": "2026-10-11T19:20",
+      "total_amount": 96000
+    }
+  },
+  {
+    "file": "synthetic/s08.png",
+    "source": "synthetic",
+    "kind": "cafe",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "인디고인디드",
+      "paid_at": "2026-10-10T15:42",
+      "total_amount": 18500
+    }
+  },
+  {
+    "file": "synthetic/s09.png",
+    "source": "synthetic",
+    "kind": "cafe",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "우도샌드",
+      "paid_at": "2026-10-12T14:10",
+      "total_amount": 17000
+    }
+  },
+  {
+    "file": "synthetic/s10.png",
+    "source": "synthetic",
+    "kind": "mart",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "CU 중문오션클라우드점",
+      "paid_at": "2026-10-11T22:47",
+      "total_amount": 8700
+    }
+  },
+  {
+    "file": "synthetic/s11.png",
+    "source": "synthetic",
+    "kind": "mart",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "이마트 서귀포점",
+      "paid_at": "2026-10-12T08:50",
+      "total_amount": 35680
+    }
+  },
+  {
+    "file": "synthetic/s12.png",
+    "source": "synthetic",
+    "kind": "transport",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "유공주유소",
+      "paid_at": "2026-10-12T17:40",
+      "total_amount": 52000
+    }
+  },
+  {
+    "file": "synthetic/s13.png",
+    "source": "synthetic",
+    "kind": "transport",
+    "expected": {
+      "doc_type": "receipt",
+      "merchant_name": "성산포항우도도항선매표소",
+      "paid_at": "2026-10-12T13:00",
+      "total_amount": 16500
+    }
+  }
+]
