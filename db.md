@@ -39,7 +39,7 @@ Supabase(Postgres). 정의는 `supabase/`의 SQL 여섯 개에 있다. 새 프�
 | `name` | text | `(trip_id, name)` 유일 |
 | `position` | int | 사람 목록의 순서. 백엔드가 이 값으로 정렬한다 |
 | `user_id` | uuid null | 003에서 더함. 이 일행이 묶인 계정. `(trip_id, user_id)`는 널이 아닐 때 유일하다(한 여행에서 한 계정은 일행 한 명에만 묶인다) |
-| `payout` | jsonb null | 004에서 더함. 이 사람의 받을 계좌(`bank`, `account_number`, `account_holder`, `toss_id`, 저장 시각 `updated_at`). 계정에 묶인 일행은 본인과 총무만 바꾼다 |
+| `payout` | jsonb null | 004에서 더함. 이 사람의 받을 계좌(`bank`, `account_number`, `account_holder`, 저장 시각 `updated_at`). `toss_id`는 예전 값이 남아 있을 수 있으나 쓰지 않는다. 계정에 묶인 일행은 본인과 총무만 바꾼다 |
 
 ### `expenses` 결제
 
