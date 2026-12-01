@@ -10,6 +10,7 @@ python3 scripts/compose_demo.py <manifest.json>  # 내레이션과 설명 글을
 
 import asyncio
 import json
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -168,7 +169,7 @@ async def run() -> None:
             await admin.wait_for_url("**/me")
             await admin.get_by_role("heading", name="내 정보").filter(visible=True).wait_for()
             await pause(0.8)
-            await admin.get_by_label("은행").filter(visible=True).fill("카카오뱅크")
+            await admin.get_by_label("은행").filter(visible=True).first.select_option("카카오뱅크")
             await admin.get_by_label("계좌번호").filter(visible=True).fill("3333-01-2345678")
             await admin.get_by_label("예금주").filter(visible=True).fill("김지원")
             await pause(0.8)
@@ -267,7 +268,7 @@ async def run() -> None:
             await pause(1.5)
             rec.start("minsu", "받을 돈 안내와 받을 계좌 입력")
             form = minsu.locator("section", has_text="받을 계좌를 알려 주세요").filter(visible=True)
-            await form.get_by_label("은행").filter(visible=True).fill("토스뱅크")
+            await form.get_by_label("은행").filter(visible=True).first.select_option("토스뱅크")
             await form.get_by_label("계좌번호").filter(visible=True).fill("1000-1234-5678")
             await form.get_by_label("예금주").filter(visible=True).fill("박민수")
             await pause(0.8)
@@ -321,7 +322,10 @@ async def run() -> None:
             rec.start("haneul", "보내기: 계좌와 금액 복사")
             await send.click()
             await haneul.get_by_text("계좌와 금액을 복사했어요").filter(visible=True).wait_for()
-            await pause(2)
+            # 토스·카카오페이 버튼이 보이는 상태로 잠시 머문다(누르지는 않는다).
+            await haneul.get_by_role("link", name="토스로 보내기").filter(visible=True).wait_for()
+            await haneul.get_by_role("link", name="카카오페이로 보내기").filter(visible=True).wait_for()
+            await pause(2.5)
             await shot(haneul, "08-send-sheet.png")
             rec.start("haneul", "앱에 갔다 돌아오면 송금을 마쳤나요?")
             await haneul.evaluate(
@@ -348,12 +352,14 @@ async def run() -> None:
             rec.stop("admin")
 
             # 10. 방어
-            rec.start("admin", "방어: 영수증이 아닌 사진")
+            # 사진을 올리려면 확정을 취소해야 한다. 이 구간은 영상에서 잘라 낸다.
             await label(admin, "방어: 영수증이 아닌 사진")
             await admin.get_by_role("button", name="확정 취소").filter(visible=True).click()
             await admin.get_by_role("dialog").filter(visible=True).get_by_role("button", name="확정 취소").click()
             await admin.get_by_text("확정을 취소했어요").filter(visible=True).wait_for(timeout=30000)
             await admin.get_by_role("tab", name="결제 내역").filter(visible=True).click()
+            await pause(2.5)
+            rec.start("admin", "방어: 영수증이 아닌 사진")
             await pause(1)
             await admin.locator("input[type=file][multiple]").set_input_files(str(NOT_RECEIPT))
             await admin.get_by_text("읽지 못했어요").filter(visible=True).wait_for(timeout=60000)
@@ -407,6 +413,18 @@ def stitch(videos: dict[str, str]) -> None:
                     "-movflags", "+faststart", str(OUT)], check=True)
     manifest = TMP / "manifest.json"
     manifest.write_text(json.dumps({"parts": parts}, ensure_ascii=False, indent=1))
+    # 녹화 임시 폴더가 지워져도 다시 합칠 수 있게 재료를 저장소 밖에 복사해 둔다.
+    keep = Path("/tmp/travill-demo-latest")
+    if keep.exists():
+        shutil.rmtree(keep)
+    keep.mkdir(parents=True)
+    kept = []
+    for p in parts:
+        dst = keep / Path(p["file"]).name
+        shutil.copy2(p["file"], dst)
+        kept.append({**p, "file": str(dst)})
+    (keep / "manifest.json").write_text(json.dumps({"parts": kept}, ensure_ascii=False, indent=1))
+    print(f"재료 복사 → {keep / 'manifest.json'}")
     print(f"소리 없는 영상 → {OUT}")
     print(f"장면 목록 → {manifest}")
 
