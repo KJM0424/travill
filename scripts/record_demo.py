@@ -1,13 +1,16 @@
 """배포된 Travill로 시연 영상과 화면 캡처를 만든다.
 
-python3 scripts/record_demo.py
-결과: docs/demo/travill-demo.mp4, docs/demo/script.md, docs/screenshots/*.png
+python3 scripts/record_demo.py            # 녹화 → 소리 없는 세로 영상과 장면 목록(manifest.json)
+python3 scripts/record_demo.py --shots    # 발표용 캡처(docs/screenshots)도 다시 찍는다
+python3 scripts/compose_demo.py <manifest.json>  # 내레이션과 설명 글을 넣은 1280x720 영상
+결과: docs/demo/travill-demo-silent.mp4, 임시 폴더의 manifest.json
 
 계정은 실행할 때마다 지어낸 이메일로 새로 만든다. 비밀번호도 지어낸 값이다.
 """
 
 import asyncio
-import shutil
+import json
+import sys
 import subprocess
 import tempfile
 import time
@@ -23,8 +26,8 @@ API = "https://travill.onrender.com"
 RECEIPTS = sorted((ROOT / "docs/demo/receipts").glob("g0*.png"))
 NOT_RECEIPT = ROOT / "docs/demo/not-receipt.png"
 SHOTS = ROOT / "docs/screenshots"
-OUT = ROOT / "docs/demo/travill-demo.mp4"
-SCRIPT_MD = ROOT / "docs/demo/script.md"
+OUT = ROOT / "docs/demo/travill-demo-silent.mp4"
+TAKE_SHOTS = "--shots" in sys.argv
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
 SIZE = {"width": 430, "height": 932}
 PASSWORD = "demo-pass-2026"  # 지어낸 값
@@ -110,11 +113,14 @@ async def new_person(browser, who: str) -> tuple[BrowserContext, Page]:
 
 
 async def label(page: Page, text: str) -> None:
-    await page.evaluate("t => { sessionStorage.setItem('demo-label', t); window.__showLabel && window.__showLabel(); }", text)
+    """예전에는 폰 화면 위에 이름표를 띄웠다. 지금은 설명 글 면(compose_demo.py)에 넣으므로 띄우지 않는다."""
+    return None
 
 
 async def shot(page: Page, name: str) -> None:
-    """라벨을 숨기고 430x932로 찍는다(주소창은 없다)."""
+    """라벨을 숨기고 430x932로 찍는다(주소창은 없다). --shots일 때만 찍는다."""
+    if not TAKE_SHOTS:
+        return
     await page.evaluate("() => { window.__hideLabel = true; window.__showLabel && window.__showLabel(); }")
     await page.screenshot(path=str(SHOTS / name), scale="css")
     await page.evaluate("() => { window.__hideLabel = false; window.__showLabel && window.__showLabel(); }")
@@ -383,7 +389,7 @@ async def run() -> None:
 
 
 def stitch(videos: dict[str, str]) -> None:
-    """장면 구간을 잘라(기다리는 구간은 빠르게) 순서대로 이어 붙인다."""
+    """장면 구간을 잘라(기다리는 구간은 빠르게) 소리 없는 세로 영상으로 잇고, 구간 목록을 manifest.json에 남긴다."""
     order = sorted(rec.segments, key=lambda s: s.start + rec.t0[s.who])
     parts = []
     for i, seg in enumerate(order):
@@ -391,26 +397,18 @@ def stitch(videos: dict[str, str]) -> None:
         vf = f"setpts=PTS/{seg.speed},fps=30,scale=430:932" if seg.speed != 1 else "fps=30,scale=430:932"
         subprocess.run(
             [FFMPEG, "-y", "-loglevel", "error", "-ss", f"{seg.start:.2f}", "-to", f"{seg.end:.2f}", "-i", videos[seg.who],
-             "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", str(part)],
+             "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", str(part)],
             check=True,
         )
-        parts.append((part, seg))
+        parts.append({"file": str(part), "label": seg.label, "who": seg.who, "speed": seg.speed})
     listing = TMP / "list.txt"
-    listing.write_text("".join(f"file '{p}'\n" for p, _ in parts))
+    listing.write_text("".join(f"file '{p['file']}'\n" for p in parts))
     subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
                     "-movflags", "+faststart", str(OUT)], check=True)
-    lines, at = [], 0.0
-    for p, seg in parts:
-        dur = float(subprocess.run(["/opt/homebrew/bin/ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                    "-of", "csv=p=0", str(p)], capture_output=True, text=True).stdout or 0)
-        lines.append(f"- {int(at // 60)}:{int(at % 60):02d} {seg.label}")
-        at += dur
-    SCRIPT_MD.write_text(
-        "# 시연 영상 장면 순서\n\n"
-        "`docs/demo/travill-demo.mp4`(배포 화면 https://travill.vercel.app, 폰 430x932, 실제 Claude 인식)\n\n"
-        + "\n".join(lines) + f"\n\n전체 길이 {int(at // 60)}분 {int(at % 60)}초. 계정과 가게, 계좌는 모두 지어낸 값이다.\n"
-    )
-    print(f"영상 {at:.1f}초 → {OUT}")
+    manifest = TMP / "manifest.json"
+    manifest.write_text(json.dumps({"parts": parts}, ensure_ascii=False, indent=1))
+    print(f"소리 없는 영상 → {OUT}")
+    print(f"장면 목록 → {manifest}")
 
 
 if __name__ == "__main__":
