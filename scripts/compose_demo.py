@@ -270,9 +270,9 @@ def voice_note(tts: str, voice_name: str) -> str:
         tool = f"macOS `say`의 한국어 합성 음성({voice_name})"
     else:
         tool = (f"edge-tts(마이크로소프트 엣지의 읽어 주기 음성을 쓰는 비공식 파이썬 클라이언트)의 `{voice_name}` "
-                "음성. 내레이션 문장만 전송했다")
-    return (f"내레이션은 사람 목소리가 아니라 {tool}이다. 발음이 흔들리지 않게 \"AI\"는 \"에이아이\", "
-            "\"Travill\"은 \"트래빌\"로 적어 읽혔다.")
+                "음성이다. 내레이션 문장만 전송했다")
+    return (f"내레이션은 사람 목소리가 아니라 {tool}{'이다' if tts == 'say' else ''}. 발음이 흔들리지 않게 "
+            "\"AI\"는 \"에이아이\", \"Travill\"은 \"트래빌\"로 적어 읽혔다.")
 
 
 def stamp(t: float) -> str:
