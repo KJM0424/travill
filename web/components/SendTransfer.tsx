@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Transfer } from "@/lib/api";
-import { APP_LINKS } from "@/lib/apps";
+import { kakaoPaySendUrl, tossSendUrl } from "@/lib/apps";
 import { useIsTouch } from "@/lib/device";
 import { copyText, won } from "@/lib/format";
 import { messageWithLink, shareOrCopy } from "@/lib/share";
@@ -132,6 +132,10 @@ function SendSheet({
   const copiedAccount = Boolean(pay.account_number && pay.copy_text.includes(pay.account_number));
   const touch = useIsTouch();
   const [returned, setReturned] = useState(false);
+  // 송금 앱 버튼은 폰에서만, 은행을 그 앱의 은행명·코드로 맞출 수 있을 때만 보인다.
+  const number = pay.account_number ?? "";
+  const tossUrl = touch && number ? tossSendUrl(pay.bank, number, t.amount) : null;
+  const kakaoUrl = touch && number ? kakaoPaySendUrl(pay.bank, number, t.amount) : null;
 
   // 다른 앱(또는 탭)에 갔다가 돌아오면 송금을 마쳤는지 묻는다.
   useEffect(() => {
@@ -170,18 +174,19 @@ function SendSheet({
         {pay.account_holder && <Row label="예금주" value={pay.account_holder} />}
         <Row label="금액" value={won(t.amount)} big />
       </dl>
-      <p className="mt-3 text-[14px] text-ink-3">토스나 은행 앱을 열면 복사한 계좌로 바로 보낼 수 있어요.</p>
       <div className="mt-4 flex flex-col gap-2 pb-2">
-        {touch && (
-          <a href={APP_LINKS.toss} className={`${appLink} bg-accent text-white active:bg-accent-press`}>
-            토스 열기
+        {/* 사용자가 누른 <a href>로만 연다(안드로이드 크롬은 사용자 동작 없이 바꾼 주소를 막을 수 있다). */}
+        {tossUrl && (
+          <a href={tossUrl} className={`${appLink} bg-accent text-white active:bg-accent-press`}>
+            토스로 보내기
           </a>
         )}
-        {touch && (
-          <a href={APP_LINKS.kakaobank} className={`${appLink} bg-surface text-ink active:bg-line`}>
-            카카오뱅크 열기
+        {kakaoUrl && (
+          <a href={kakaoUrl} className={`${appLink} bg-surface text-ink active:bg-line`}>
+            카카오페이로 보내기
           </a>
         )}
+        <p className="text-[14px] text-ink-2">앱이 열리지 않으면 계좌와 금액이 복사돼 있으니 은행 앱에 붙여 넣어 주세요.</p>
         <Button variant="plain" className="w-full" onClick={onClose}>
           다른 앱으로 보낼게요
         </Button>

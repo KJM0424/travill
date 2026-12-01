@@ -32,6 +32,7 @@ import {
 } from "./settle";
 import { getSession, setSession } from "./session";
 import { PAYOUT_INCOMPLETE } from "./payout";
+import { tossSendUrl } from "./apps";
 
 interface StoredTransfer {
   id: string;
@@ -219,9 +220,9 @@ function payFor(amount: number, payout: Payout | null): Pay | null {
 }
 
 function tossLink(amount: number, payout: Payout | null): string | null {
-  if (!payout?.bank || !payout.account_number) return null;
-  const account = payout.account_number.replace(/\D/g, "");
-  return `supertoss://send?amount=${amount}&bank=${encodeURIComponent(payout.bank)}&accountNo=${encodeURIComponent(account)}&origin=qr`;
+  // 화면과 같은 규칙(lib/apps.ts): 은행을 토스 은행명으로 맞출 수 있을 때만 만든다.
+  if (!payout?.account_number) return null;
+  return tossSendUrl(payout.bank, payout.account_number, amount);
 }
 
 function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView {

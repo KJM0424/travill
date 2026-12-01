@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { ApiError, getApi } from "@/lib/api";
-import { BANKS } from "@/lib/banks";
+import { matchBank } from "@/lib/banks";
+import BankSelect from "@/components/BankSelect";
 import { tripPath } from "@/lib/link";
 import { saveTrip } from "@/lib/local";
 import { useMe, useSession } from "@/lib/account";
@@ -62,7 +63,7 @@ export default function NewTrip() {
     const mine = me?.user.payout;
     const empty = !bank.trim() && !account.trim() && !holder.trim();
     if (next === meName && mine && empty) {
-      setBank(mine.bank ?? "");
+      setBank(matchBank(mine.bank)?.name ?? mine.bank ?? "");
       setAccount(mine.account_number ?? "");
       setHolder(mine.account_holder ?? "");
       setPrefilled(true);
@@ -354,19 +355,7 @@ export default function NewTrip() {
             </div>
             {prefilled && <p className="text-[14px] text-ink-2">내 정보의 받을 계좌를 채웠어요. 고쳐도 돼요.</p>}
             <Field label="은행" error={errors.bank}>
-              <input
-                className={inputClass}
-                list="banks"
-                value={bank}
-                aria-invalid={Boolean(errors.bank)}
-                onChange={(e) => setBank(e.target.value)}
-                placeholder="예: 카카오뱅크"
-              />
-              <datalist id="banks">
-                {BANKS.map((b) => (
-                  <option key={b} value={b} />
-                ))}
-              </datalist>
+              <BankSelect key={prefilled ? "mine" : "blank"} value={bank} invalid={Boolean(errors.bank)} onChange={setBank} />
             </Field>
             <Field label="계좌번호" error={errors.account}>
               <input
