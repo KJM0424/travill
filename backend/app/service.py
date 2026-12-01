@@ -42,7 +42,7 @@ DEMO_TRIP_PATH = Path(__file__).resolve().parents[1] / "eval" / "demo_trip.json"
 MIN_MEMBERS, MAX_MEMBERS = 2, 12
 MAX_EXPENSES = 100
 MAX_AMOUNT = 100_000_000
-TOSS_ID = re.compile(r"[a-z0-9._-]{2,30}")
+PAYOUT_FIELDS = ("bank", "account_number", "account_holder")
 MAX_TRIP_NAME, MAX_MEMBER_NAME, MAX_MERCHANT_NAME, MAX_PAYOUT_FIELD = 50, 20, 80, 40
 CHECK_INPUT = "입력을 확인해 주세요."
 # core가 내는 사유 중 입력이 섞이지 않는 고정 문장. 나머지는 CHECK_INPUT으로 바꾼다.
@@ -240,11 +240,14 @@ def _insert_trip(
 def _clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
     if payout is None:
         return None
-    cleaned = {k: (v.strip() or None) if isinstance(v, str) else None for k, v in payout.items()}
+    # 토스 아이디(toss.me)는 2024년 8월 1일 종료된 서비스라 받지 않는다. 예전 화면이 보내도 조용히 버린다.
+    cleaned = {
+        k: (v.strip() or None) if isinstance(v, str) else None
+        for k, v in payout.items()
+        if k in PAYOUT_FIELDS
+    }
     if any(v and len(v) > MAX_PAYOUT_FIELD for v in cleaned.values()):
         raise _invalid(f"계좌 정보는 {MAX_PAYOUT_FIELD}자까지 적을 수 있어요.")
-    if cleaned.get("toss_id"):
-        cleaned["toss_id"] = clean_toss_id(cleaned["toss_id"])
     if cleaned.get("account_number"):
         try:
             cleaned["account_number"] = clean_account_number(cleaned["account_number"])
@@ -257,29 +260,18 @@ def _clean_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def payout_usable(payout: dict[str, Any] | None) -> bool:
-    """보낼 수 있는 받을 계좌인지: 은행과 계좌번호가 모두 있거나 토스 아이디가 있다."""
+    """보낼 수 있는 받을 계좌인지: 은행, 계좌번호, 예금주가 모두 있다."""
     if not payout:
         return False
-    return bool((payout.get("bank") and payout.get("account_number")) or payout.get("toss_id"))
+    return all(payout.get(k) for k in PAYOUT_FIELDS)
 
 
-def clean_toss_id(value: str) -> str:
-    """토스 아이디. 맨 앞의 @, toss.me/, https://toss.me/를 떼고 소문자로 바꾼다."""
-    value = value.strip()
-    for prefix in ("https://toss.me/", "http://toss.me/", "toss.me/", "@"):
-        if value.lower().startswith(prefix):
-            value = value[len(prefix) :]
-            break
-    value = value.strip().lower()
-    if not TOSS_ID.fullmatch(value):
-        raise _invalid("토스 아이디를 확인해 주세요.")
-    return value
-
-
-def toss_me_url(payout: dict[str, Any] | None) -> str | None:
-    """토스 아이디 주소. 카카오톡 메시지 안에서도 눌리는 https 주소다."""
-    toss_id = (payout or {}).get("toss_id")
-    return f"https://toss.me/{toss_id}" if toss_id else None
+def account_only(payout: dict[str, Any] | None) -> dict[str, Any] | None:
+    """저장된 계좌에서 은행·계좌번호·예금주(와 updated_at)만 남긴다. 예전에 저장된 toss_id는 버린다."""
+    if not payout:
+        return None
+    kept = {k: payout.get(k) for k in (*PAYOUT_FIELDS, "updated_at") if payout.get(k)}
+    return kept if any(kept.get(k) for k in PAYOUT_FIELDS) else None
 
 
 def update_payout(repo: TripRepo, state: TripState, req: PayoutIn, user_id: str | None = None) -> None:
@@ -327,13 +319,14 @@ def stamp_payout(payout: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def member_payout(state: TripState, member: MemberRow) -> dict[str, Any] | None:
     """일행의 받을 계좌. 004 전에 만든 여행의 총무 일행은 trip.payout을 쓴다."""
-    if member.payout:
-        return member.payout
-    return state.trip.payout if member.id == state.trip.leader_member_id else None
+    if account_only(member.payout):
+        return account_only(member.payout)
+    return account_only(state.trip.payout) if member.id == state.trip.leader_member_id else None
 
 
 def pay_info(payout: dict[str, Any] | None, amount: int) -> PayOut | None:
-    """송금 한 건에 바로 쓰는 계좌, 토스 주소, 복사할 글."""
+    """송금 한 건에 바로 쓰는 계좌와 복사할 글. toss_me는 종료된 서비스라 늘 None."""
+    payout = account_only(payout)
     if not payout:
         return None
     digits = "".join(c for c in (payout.get("account_number") or "") if c.isdigit()) or None
@@ -344,7 +337,7 @@ def pay_info(payout: dict[str, Any] | None, amount: int) -> PayOut | None:
         bank=bank,
         account_number=digits,
         account_holder=payout.get("account_holder"),
-        toss_me=toss_me_url(payout),
+        toss_me=None,
         copy_text=copy_text,
         updated_at=payout.get("updated_at"),
     )
@@ -370,12 +363,12 @@ def to_core_trip(state: TripState) -> Trip:
     """저장된 행을 core.schema.Trip으로 바꾼다. 결제의 expense_id는 행 id다."""
     names = {m.id: m.name for m in state.members}
     leader = names[state.trip.leader_member_id]
-    # 받는 사람마다의 계좌. core의 송금 메시지가 토스 주소를 한 줄로 넣도록 toss_link에 토스 아이디 주소를 준다.
+    # 받는 사람마다의 계좌. 종료된 토스 아이디 주소는 넘기지 않는다(메시지에 토스 줄이 생기지 않게).
     payout = {}
     for member in state.members:
         found = member_payout(state, member)
         if found:
-            payout[member.name] = PayoutInfo(**found, toss_link=toss_me_url(found))
+            payout[member.name] = PayoutInfo(**found)
     return Trip.model_construct(
         name=state.trip.name,
         members=[m.name for m in state.members],
@@ -438,7 +431,7 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
             leader_member_id=state.trip.leader_member_id,
             status=state.trip.status,
             is_demo=state.trip.is_demo,
-            payout=PayoutOut(**state.trip.payout) if state.trip.payout else None,
+            payout=PayoutOut(**p) if (p := account_only(state.trip.payout)) else None,
             owned=state.trip.owner_user_id is not None,
         ),
         members=[
@@ -488,7 +481,7 @@ def build_view(state: TripState, role: Role, my_member_id: str | None = None) ->
                 message=_message(trip, names, sender, receiver, amount),
                 pay_links={
                     "toss": toss_link(state, receiver, amount),
-                    "toss_me": toss_me_url(payouts.get(receiver)),
+                    "toss_me": None,
                 },
                 pay=pay_info(payouts.get(receiver), amount),
             )

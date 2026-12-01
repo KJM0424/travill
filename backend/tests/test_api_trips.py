@@ -101,7 +101,7 @@ def test_payout_is_optional_and_account_spaces_removed(client):
     assert client.get(f"/api/trips/{trip_id}", headers=admin).json()["trip"]["payout"] is None
     trip_id, admin, _ = new_trip(client, payout={"bank": "테스트은행", "account_number": "1234 56 7890123", "account_holder": "홍가람"})
     payout = client.get(f"/api/trips/{trip_id}", headers=admin).json()["trip"]["payout"]
-    assert payout == {"bank": "테스트은행", "account_number": "1234567890123", "account_holder": "홍가람", "toss_id": None}
+    assert payout == {"bank": "테스트은행", "account_number": "1234567890123", "account_holder": "홍가람"}
 
 
 def test_demo_trip_is_prepaid_copy(client):

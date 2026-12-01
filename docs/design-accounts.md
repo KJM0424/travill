@@ -90,10 +90,10 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 `transfers[].pay_links`: `{"toss": "supertoss://send?amount=28000&bank=카카오뱅크&accountNo=3333012345678&origin=qr"}` 또는 `{"toss": null}`.
 
 - 받는 사람의 계좌(지금은 총무의 `payout`)가 있을 때만 만든다. 은행 이름과 계좌번호(숫자만)를 URL 인코딩한다.
-- `payout`에 선택 필드 `toss_id`(토스 아이디)를 둔다. 여행 만들기 요청과 `TripView.trip.payout` 양쪽에 있다. 앞뒤 공백과 맨 앞의 `@`, `toss.me/`, `https://toss.me/`를 떼고 소문자로 바꾼 뒤 `^[a-z0-9._-]{2,30}$`여야 한다. 아니면 422 `INVALID_REQUEST`("토스 아이디를 확인해 주세요."). `trips.payout` jsonb 안에 들어가므로 SQL 변경은 없다.
-- `pay_links`는 `{"toss": …, "toss_me": …}`이다. `toss_me`는 받는 사람(지금은 총무)의 `toss_id`가 있으면 `https://toss.me/{id}`, 없으면 `null`. 카카오톡 메시지 안에서는 https 주소만 눌리므로 메시지와 공유에는 `toss_me`를 쓴다. `toss`(supertoss://)는 그대로 둔다.
-- `transfers[].message`에도 `toss_id`가 있으면 마지막 줄에 `토스: https://toss.me/{id}`가 붙는다(계좌 줄 다음).
-- `PATCH /api/trips/{trip_id}/payout` (admin): 본문은 payout 전체 `{"bank","account_number","account_holder","toss_id"}`(모두 선택, 빠진 칸은 지워진다). 확정된 여행에서도 바꿀 수 있다(계좌는 금액에 영향이 없다). 응답 `TripView`. 이미 만든 여행에 토스 아이디를 나중에 넣는 데 쓴다.
+- **토스 아이디(toss.me)는 뺐다.** 2024년 8월 1일 종료된 서비스라 `https://toss.me/{아이디}`가 동작하지 않는다(설계 때 오래된 글 하나를 근거로 넣고 서비스가 살아 있는지 확인하지 않았다). `payout`의 `toss_id`는 요청에 와도 오류 없이 버리고 저장하지 않는다(예전 화면이 보낼 수 있다). 응답의 `payout`에도 넣지 않고, 이미 저장된 값이 있어도 내보내지 않는다. DB는 바꾸지 않았다.
+- `pay_links`는 `{"toss": …, "toss_me": null}`이다. `toss_me`는 늘 `null`이다(필드는 남겨 둔다). `toss`(supertoss://)는 그대로 둔다.
+- `transfers[].message`에 토스 줄은 나오지 않는다.
+- `PATCH /api/trips/{trip_id}/payout` (admin): 본문은 payout 전체 `{"bank","account_number","account_holder"}`(모두 선택, 빠진 칸은 지워진다). 확정된 여행에서도 바꿀 수 있다(계좌는 금액에 영향이 없다). 응답 `TripView`.
 - **supertoss 주소 형식은 공식 문서로 확인하지 못했다.** 화면에서는 폰에서만 버튼을 보이고, "토스가 열리지 않으면 계좌를 복사해 주세요"를 함께 둔다. 계좌 복사와 메시지 복사는 그대로 둔다.
 
 ## 5. 데이터 (`supabase/003_accounts.sql`, 더하기만)
@@ -108,17 +108,17 @@ Supabase Auth를 백엔드가 대신 부른다. 화면은 Supabase를 직접 부
 
 송금은 총무에게만 가지 않는다. 받는 사람의 계좌로 버튼 한 번에 바로 보내게 한다.
 
-- `TripView.members[].payout`: `{"bank","account_number","account_holder","toss_id"}` 또는 `null`. 여행에 들어올 수 있는 사람은 모두 본다.
+- `TripView.members[].payout`: `{"bank","account_number","account_holder","updated_at"}` 또는 `null`. 여행에 들어올 수 있는 사람은 모두 본다.
 - `PUT /api/trips/{trip_id}/members/{member_id}/payout`: admin 또는 member(토큰이든 Bearer든). 본문은 payout 전체(모두 선택, 검사 규칙은 trip.payout과 같다). 빈 본문이면 지운다. 확정 뒤에도 된다. 응답 `TripView`. 없는 일행은 404 `MEMBER_NOT_FOUND`.
 - `trip.payout`은 남기되 늘 "총무 일행의 payout"과 같다. 여행 만들기의 `payout`과 `PATCH /api/trips/{id}/payout`은 총무 일행의 payout을 바꾸는 것과 같다.
 - 계정의 기본 받을 계좌: `GET /api/me`의 `user.payout`, `PUT /api/me/payout`(Bearer, 본문 payout, 응답 `Me`). 계정이 일행에 묶일 때(여행 만들기, claim, invites) 그 일행의 payout이 비어 있고 기본 계좌가 있으면 복사한다. 로그인한 사람이 자기 일행의 payout을 저장하면 기본 계좌가 비어 있을 때 거기에도 저장한다.
-- `transfers[].pay`: 받는 사람의 payout이 있으면 `{"bank","account_number","account_holder","toss_me","copy_text"}`, 없으면 `null`. `account_number`는 숫자만. `toss_me`는 받는 사람의 `toss_id`가 있으면 `https://toss.me/{id}`. `copy_text`는 `"{은행} {계좌번호 숫자만} {금액}원"`(예: `카카오뱅크 3333012345678 28000원`), 계좌 없이 토스 아이디만 있으면 `"{금액}원"`. `pay_links`는 그대로 두되 값도 받는 사람의 계좌로 만든다.
+- `transfers[].pay`: 받는 사람의 payout이 있으면 `{"bank","account_number","account_holder","toss_me","copy_text","updated_at"}`, 없으면 `null`. `account_number`는 숫자만. `toss_me`는 늘 `null`(종료된 서비스). `copy_text`는 `"{은행} {계좌번호 숫자만} {금액}원"`(예: `카카오뱅크 3333012345678 28000원`). `pay_links`는 그대로 두되 값도 받는 사람의 계좌로 만든다.
 - `transfers[].message`도 받는 사람의 payout으로 만든다.
 - **잠금**: 계정에 묶인 일행의 payout은 그 계정 본인(Bearer)과 admin만 바꿀 수 있다. 그 밖의 member 권한 요청은 403 `PAYOUT_LOCKED`("본인만 바꿀 수 있어요."). 묶이지 않은 일행은 member도 바꿀 수 있다(공유 링크를 아는 사람이 남의 계좌를 바꿔 돈이 엉뚱한 곳으로 가지 않게).
 - **바뀜 알림**: 확정된 여행에서 member 권한(토큰이든 Bearer든, 본인 포함)으로 payout을 바꾸면, 그 사람에게 아직 보내지 않은 송금의 보내는 사람들과 주인에게 알림 `payout_changed`("{이름}님의 받을 계좌가 바뀌었어요. 보내기 전에 확인해 주세요")를 만든다. 계정에 묶인 사람에게만, 자기 자신은 빼고, 응답 뒤 작업으로. `supabase/005_payout_changed.sql`로 알림 종류를 더한다.
-- **계좌번호만 있는 계좌 막기**: `account_number`가 있으면 `bank`와 `account_holder`도 있어야 한다. 없으면 422 `INVALID_REQUEST`("계좌번호를 적었다면 은행과 예금주도 적어 주세요."). 여행 만들기의 `payout`, `PATCH /api/trips/{id}/payout`, `PUT .../members/{id}/payout`, `PUT /api/me/payout` 모두 같다. `toss_id`만 있는 것과 완전히 비운 것(지우기)은 된다.
-- 검사 전에 저장된 불완전한 계좌도 내보낼 때 막는다. `transfers[].pay.copy_text`는 계좌번호가 있으면 은행이 없어도 넣는다(`"{계좌번호} {금액}원"`). "받을 계좌가 있다"(`GET /api/me/friends`의 `has_payout`, 계정의 기본 계좌를 일행에 복사할지, 여행 안의 저장을 기본 계좌에도 넣을지)는 **은행과 계좌번호가 모두 있거나 `toss_id`가 있을 때**다.
-- **`payout_changed`는 바뀐 경우만**: 확정된 여행에서 계좌를 처음 넣은 경우(이전 값이 비어 있음)는 알리지 않는다. 이전 값이 있고 은행이나 계좌번호가 달라졌을 때만 만든다(예금주나 토스 아이디만 바뀐 것은 알리지 않는다).
+- **계좌번호만 있는 계좌 막기**: `account_number`가 있으면 `bank`와 `account_holder`도 있어야 한다. 없으면 422 `INVALID_REQUEST`("계좌번호를 적었다면 은행과 예금주도 적어 주세요."). 여행 만들기의 `payout`, `PATCH /api/trips/{id}/payout`, `PUT .../members/{id}/payout`, `PUT /api/me/payout` 모두 같다. 완전히 비운 것(지우기)은 된다.
+- 검사 전에 저장된 불완전한 계좌도 내보낼 때 막는다. `transfers[].pay.copy_text`는 계좌번호가 있으면 은행이 없어도 넣는다(`"{계좌번호} {금액}원"`). "받을 계좌가 있다"(`GET /api/me/friends`의 `has_payout`, 계정의 기본 계좌를 일행에 복사할지, 여행 안의 저장을 기본 계좌에도 넣을지)는 **은행, 계좌번호, 예금주가 모두 있을 때**다.
+- **`payout_changed`는 바뀐 경우만**: 확정된 여행에서 계좌를 처음 넣은 경우(이전 값이 비어 있음)는 알리지 않는다. 이전 값이 있고 은행이나 계좌번호가 달라졌을 때만 만든다(예금주만 바뀐 것은 알리지 않는다).
 - **updated_at**: payout을 저장할 때 jsonb 안에 `updated_at`(UTC ISO)을 넣는다. `members[].payout.updated_at`과 `transfers[].pay.updated_at`으로 그대로 내보낸다(예전 값에 없으면 `null`). 화면이 "계좌가 바뀜"을 보여 주는 데 쓴다.
 - DB: `members.payout jsonb null`, `profiles.payout jsonb null`. 기존 `trips.payout`은 총무 일행의 payout으로 옮긴다(여러 번 실행해도 같다). 004를 실행하지 않은 DB에서는 지금처럼 총무 계좌만 동작하고, 사람별 계좌 저장과 기본 계좌 저장만 503 `ACCOUNTS_NOT_READY`다(조회는 열이 없다는 오류를 받으면 한 단계 앞의 조회로 물러난다).
 

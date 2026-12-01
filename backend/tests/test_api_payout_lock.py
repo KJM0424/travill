@@ -39,20 +39,20 @@ def url(trip_id, member_id):
 def test_linked_member_payout_is_locked(client, trip):
     trip_id, ids, a, b, c, share = trip
     for headers in (share, {**share, **c}):  # 친구 토큰, 친구 토큰 + 남의 계정
-        response = client.put(url(trip_id, ids["나래"]), headers=headers, json={"toss_id": "thief"})
+        response = client.put(url(trip_id, ids["나래"]), headers=headers, json={"bank": "테스트은행", "account_number": "1000-00-451742", "account_holder": "김가명"})
         assert (response.status_code, response.json()) == (403, {"error_code": "PAYOUT_LOCKED", "message": "본인만 바꿀 수 있어요."})
     # 본인(Bearer)과 총무는 된다.
-    assert client.put(url(trip_id, ids["나래"]), headers=b, json={"toss_id": "narae"}).status_code == 200
-    assert client.put(url(trip_id, ids["나래"]), headers=a, json={"toss_id": "narae2"}).status_code == 200
+    assert client.put(url(trip_id, ids["나래"]), headers=b, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"}).status_code == 200
+    assert client.put(url(trip_id, ids["나래"]), headers=a, json={"bank": "테스트은행", "account_number": "1000-00-793430", "account_holder": "이나래"}).status_code == 200
     # 묶이지 않은 일행은 지금처럼 친구도 바꿀 수 있다.
-    assert client.put(url(trip_id, ids["다온"]), headers=share, json={"toss_id": "daon"}).status_code == 200
+    assert client.put(url(trip_id, ids["다온"]), headers=share, json={"bank": "테스트은행", "account_number": "1000-00-032936", "account_holder": "박다온"}).status_code == 200
     # 총무 일행(가람)도 계정에 묶여 있어 친구는 못 바꾼다.
-    assert client.put(url(trip_id, ids["가람"]), headers=share, json={"toss_id": "x1"}).json()["error_code"] == "PAYOUT_LOCKED"
+    assert client.put(url(trip_id, ids["가람"]), headers=share, json={"bank": "테스트은행", "account_number": "1000-00-775611", "account_holder": "김가명"}).json()["error_code"] == "PAYOUT_LOCKED"
 
 
 def test_updated_at_in_member_payout_and_pay(client, trip):
     trip_id, ids, a, b, c, share = trip
-    view = client.put(url(trip_id, ids["나래"]), headers=b, json={"toss_id": "narae"}).json()
+    view = client.put(url(trip_id, ids["나래"]), headers=b, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"}).json()
     stamp = {m["name"]: m["payout"] for m in view["members"]}["나래"]["updated_at"]
     assert datetime.fromisoformat(stamp).utcoffset().total_seconds() == 0
     pays = [t["pay"] for t in view["transfers"] if t["to_member_id"] == ids["나래"]]
@@ -62,7 +62,7 @@ def test_updated_at_in_member_payout_and_pay(client, trip):
 def test_old_payout_without_updated_at_is_null(client, trip):
     trip_id, ids, a, *_ = trip
     state = client.app.state.repo.get_state(trip_id)
-    client.app.state.repo.set_member_payout(trip_id, ids["다온"], {"toss_id": "old"}, False)
+    client.app.state.repo.set_member_payout(trip_id, ids["다온"], {"bank": "테스트은행", "account_number": "1234567890", "account_holder": "박다온"}, False)
     view = client.get(f"/api/trips/{trip_id}", headers=a).json()
     assert {m["name"]: m["payout"] for m in view["members"]}["다온"]["updated_at"] is None
     assert state is not None
@@ -99,7 +99,7 @@ def test_payout_changed_notifies_after_finalize(client, trip):
 def test_admin_change_makes_no_notification(client, trip):
     trip_id, ids, a, b, c, share = trip
     client.post(f"/api/trips/{trip_id}/finalize", headers=a)
-    client.put(url(trip_id, ids["나래"]), headers=a, json={"toss_id": "narae"})
+    client.put(url(trip_id, ids["나래"]), headers=a, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"})
     assert not [k for k in kinds(client, b) if k[0] == "payout_changed"]
 
 
