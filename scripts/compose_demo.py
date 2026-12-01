@@ -1,17 +1,23 @@
 """녹화한 폰 화면(record_demo.py의 manifest.json)으로 내레이션과 설명 글이 들어간 시연 영상을 만든다.
 
-python3 scripts/compose_demo.py <manifest.json>
+python3 scripts/compose_demo.py <manifest.json> [--tts edge|say] [--voice 이름]
 결과: docs/demo/travill-demo.mp4(1280x720, H.264 + AAC), docs/demo/script.md
 
 - 왼쪽에 폰 화면, 오른쪽에 장면마다 바뀌는 설명 글(PIL로 그린 1280x720 PNG 위에 폰 영상을 overlay).
   이 ffmpeg에는 drawtext가 없어 글자는 PIL로 그린다.
-- 내레이션은 macOS say의 한국어 합성 음성(Yuna)이다. 장면마다 음성 길이를 재서, 그 장면의 화면이
-  음성 길이 + 여유보다 짧으면 마지막 화면을 멈춰 둔다. 음성은 다음 장면으로 넘어가지 않는다.
+- 내레이션 기본은 edge-tts(마이크로소프트 엣지의 읽어 주기 음성을 쓰는 비공식 파이썬 클라이언트)의
+  ko-KR-SunHiNeural이다. 내레이션 문장만 전송된다. 프로젝트 의존성이 아니므로 따로 설치한다:
+  python3 -m venv /tmp/ttsenv && /tmp/ttsenv/bin/pip install edge-tts
+  --tts say면 macOS say의 한국어 음성(기본 Yuna)을 쓴다(네트워크 없이 된다).
+- 장면마다 음성 길이를 재서, 그 장면의 화면이 음성 길이 + 여유보다 짧으면 마지막 화면을 멈춰 둔다.
+  음성은 다음 장면으로 넘어가지 않는다.
 """
+
+import argparse
+import shutil
 
 import json
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,17 +31,25 @@ FFMPEG = "/opt/homebrew/bin/ffmpeg"
 FFPROBE = "/opt/homebrew/bin/ffprobe"
 FONT = "/System/Library/Fonts/AppleSDGothicNeo.ttc"
 REGULAR, SEMIBOLD, BOLD = 0, 4, 6
-VOICE = "Yuna"
-RATE = "185"  # 기본보다 조금 빠르게
+SAY_VOICE = "Yuna"
+SAY_RATE = "185"  # 기본보다 조금 빠르게
+EDGE_VOICE = "ko-KR-SunHiNeural"
+EDGE_BIN_FALLBACK = "/tmp/ttsenv/bin/edge-tts"
 
 W, H = 1280, 720
 BG = "#f3f4f6"
 INK = "#1f2937"
 SUB = "#4b5563"
 ACCENT = "#2860c8"
-PHONE_W, PHONE_H = 304, 660  # 430x932를 세로 660으로 줄인 크기
-PHONE_X, PHONE_Y = 110, 30
-TEXT_X, TEXT_W = 500, 690
+PHONE_W, PHONE_H = 314, 680  # 430x932를 세로 680으로 줄인 크기
+PHONE_X, PHONE_Y = 110, 20
+TEXT_X, TEXT_W = 510, 680
+TITLE_SIZE, BODY_SIZE = 44, 26
+TITLE_LINE, BODY_LINE = 58, 40
+
+# 구간 앞부분을 잘라 낼 초. 12번 장면은 앞 장면에서 넘어오며 "확정을 취소할까요?" 시트가 보이므로
+# 사진을 올리는 부분부터 보이게 한다.
+TRIM_START = {"방어: 영수증이 아닌 사진": 2.5}
 
 VOICE_DELAY = 0.2  # 장면이 시작하고 음성이 나오기까지
 VOICE_TAIL = 1.2  # 음성이 끝나고 화면이 더 머무는 시간(0.6초 이상)
@@ -134,25 +148,63 @@ def panel(i: int, scene: Scene, path: Path) -> None:
         (PHONE_X - pad, PHONE_Y - pad, PHONE_X + PHONE_W + pad - 1, PHONE_Y + PHONE_H + pad - 1),
         radius=20, fill="#ffffff", outline="#d1d5db", width=1,
     )
-    step_f, title_f, body_f, foot_f = font(20, SEMIBOLD), font(36, BOLD), font(22, REGULAR), font(16, REGULAR)
+    step_f, title_f, body_f, foot_f = font(22, SEMIBOLD), font(TITLE_SIZE, BOLD), font(BODY_SIZE, REGULAR), font(16, REGULAR)
     title_lines = wrap(d, scene.title, title_f, TEXT_W)
     body_lines = wrap(d, scene.body, body_f, TEXT_W)
-    block = 30 + 22 + len(title_lines) * 50 + 20 + len(body_lines) * 38
-    y = max(120, (H - block) // 2 - 20)
+    block = 30 + 24 + len(title_lines) * TITLE_LINE + 22 + len(body_lines) * BODY_LINE
+    # 글 묶음을 화면 세로 가운데에 둔다(조금 위로).
+    y = max(60, (H - block) // 2 - 16)
     d.text((TEXT_X, y), f"{i} / {len(SCENES)}   {scene.who}", font=step_f, fill=ACCENT)
-    y += 30 + 22
+    y += 30 + 24
     for line in title_lines:
         d.text((TEXT_X, y), line, font=title_f, fill=INK)
-        y += 50
-    y += 20
+        y += TITLE_LINE
+    y += 22
     for line in body_lines:
         d.text((TEXT_X, y), line, font=body_f, fill=SUB)
-        y += 38
+        y += BODY_LINE
     d.text((TEXT_X, H - 64), "실제 배포 화면 · travill.vercel.app", font=foot_f, fill="#6b7280")
     img.save(path)
 
 
-def main(manifest_path: str) -> None:
+def edge_bin() -> str:
+    """edge-tts 실행 파일. PATH에 없으면 /tmp/ttsenv의 것을 쓴다."""
+    found = shutil.which("edge-tts") or (EDGE_BIN_FALLBACK if Path(EDGE_BIN_FALLBACK).exists() else None)
+    if not found:
+        raise SystemExit("edge-tts가 없어요. python3 -m venv /tmp/ttsenv && /tmp/ttsenv/bin/pip install edge-tts "
+                         "로 설치하거나 --tts say로 돌리세요.")
+    return found
+
+
+def speak(tts: str, voice_name: str, text: str, out_base: Path) -> Path:
+    """내레이션 한 문장을 음성 파일로 만든다."""
+    if tts == "say":
+        out = out_base.with_suffix(".aiff")
+        run(["say", "-v", voice_name, "-r", SAY_RATE, "-o", str(out), text])
+        return out
+    out = out_base.with_suffix(".mp3")
+    run([edge_bin(), "--voice", voice_name, "--text", text, "--write-media", str(out)])
+    return out
+
+
+def phone_parts(parts: list[dict], labels: tuple[str, ...], work: Path) -> list[str]:
+    """장면의 구간 파일들. TRIM_START에 있는 구간은 앞을 잘라 새 파일로 만든다."""
+    files = []
+    for p in parts:
+        if p["label"] not in labels:
+            continue
+        skip = TRIM_START.get(p["label"])
+        if skip:
+            cut = work / f"trim-{Path(p['file']).stem}.mp4"
+            run([FFMPEG, "-y", "-loglevel", "error", "-ss", f"{skip:.2f}", "-i", p["file"], "-an",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "30", str(cut)])
+            files.append(str(cut))
+        else:
+            files.append(p["file"])
+    return files
+
+
+def main(manifest_path: str, tts: str, voice_name: str) -> None:
     manifest = json.loads(Path(manifest_path).read_text())
     work = Path(tempfile.mkdtemp(prefix="travill-compose-"))
     parts = manifest["parts"]
@@ -163,7 +215,7 @@ def main(manifest_path: str) -> None:
 
     clips, rows, at = [], [], 0.0
     for i, scene in enumerate(SCENES, start=1):
-        files = [p["file"] for p in parts if p["label"] in scene.labels]
+        files = phone_parts(parts, scene.labels, work)
         if not files:
             raise SystemExit(f"{i}번 장면의 화면이 없어요")
         # 장면의 폰 화면(여러 구간이면 이어 붙인다)
@@ -173,8 +225,7 @@ def main(manifest_path: str) -> None:
         run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(phone)])
         video_len = duration(phone)
         # 내레이션
-        voice = work / f"s{i:02d}.aiff"
-        run(["say", "-v", VOICE, "-r", RATE, "-o", str(voice), scene.voice])
+        voice = speak(tts, voice_name, scene.voice, work / f"s{i:02d}")
         voice_len = duration(voice)
         # 장면 길이: 화면과 음성(+앞뒤 여유) 중 긴 쪽, 그리고 숨
         total = max(video_len + END_HOLD, VOICE_DELAY + voice_len + VOICE_TAIL) + BREATH
@@ -208,24 +259,34 @@ def main(manifest_path: str) -> None:
     listing.write_text("".join(f"file '{c}'\n" for c in clips))
     run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
          "-movflags", "+faststart", str(OUT)])
-    write_script(rows, at)
+    write_script(rows, at, tts, voice_name)
     print(f"영상 {at:.1f}초 → {OUT}")
     print("작업 폴더:", work)
+
+
+def voice_note(tts: str, voice_name: str) -> str:
+    """script.md에 적을 목소리와 도구."""
+    if tts == "say":
+        tool = f"macOS `say`의 한국어 합성 음성({voice_name})"
+    else:
+        tool = (f"edge-tts(마이크로소프트 엣지의 읽어 주기 음성을 쓰는 비공식 파이썬 클라이언트)의 `{voice_name}` "
+                "음성이다. 내레이션 문장만 전송했다")
+    return (f"내레이션은 사람 목소리가 아니라 {tool}{'이다' if tts == 'say' else ''}. 발음이 흔들리지 않게 "
+            "\"AI\"는 \"에이아이\", \"Travill\"은 \"트래빌\"로 적어 읽혔다.")
 
 
 def stamp(t: float) -> str:
     return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
-def write_script(rows, total: float) -> None:
+def write_script(rows, total: float, tts: str, voice_name: str) -> None:
     lines = [
         "# 시연 영상 장면 순서",
         "",
         "`docs/demo/travill-demo.mp4`: 1280x720, 소리 있음. 왼쪽은 실제 배포 화면(https://travill.vercel.app)을 "
         "폰 크기(430x932)로 자동 조작해 녹화한 것이고, 오른쪽은 장면 설명이다. 영수증은 실제 Claude가 읽었다.",
         "",
-        "내레이션은 사람 목소리가 아니라 macOS `say`의 한국어 합성 음성(Yuna)이다. 발음을 위해 \"AI\"는 \"에이아이\", "
-        "\"Travill\"은 \"트래빌\"로 적어 읽혔다.",
+        voice_note(tts, voice_name),
         "",
         "| 장면 | 시작 | 화면 | 제목 | 내레이션 | 음성 길이 |",
         "|---|---|---|---|---|---|",
@@ -244,6 +305,9 @@ def write_script(rows, total: float) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("사용법: python3 scripts/compose_demo.py <manifest.json>")
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser(description="시연 영상 만들기")
+    parser.add_argument("manifest", help="record_demo.py가 남긴 manifest.json")
+    parser.add_argument("--tts", choices=["edge", "say"], default="edge", help="내레이션 도구(기본 edge)")
+    parser.add_argument("--voice", help=f"목소리 이름(기본 edge: {EDGE_VOICE}, say: {SAY_VOICE})")
+    args = parser.parse_args()
+    main(args.manifest, args.tts, args.voice or (EDGE_VOICE if args.tts == "edge" else SAY_VOICE))
