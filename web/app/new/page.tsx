@@ -28,7 +28,7 @@ const noSubscribe = () => () => {};
 // 오늘 날짜는 브라우저에서만 읽는다(빌드 때 미리 그리는 화면에는 넣지 않는다).
 const todaySnapshot = () => daysAgo(0);
 
-type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account" | "toss" | "bank" | "holder", string>>;
+type Errors = Partial<Record<"name" | "start" | "end" | "member" | "leader" | "account" | "bank" | "holder", string>>;
 
 export default function NewTrip() {
   const router = useRouter();
@@ -49,30 +49,27 @@ export default function NewTrip() {
   const [leader, setLeader] = useState("");
   const [bank, setBank] = useState("");
   const [account, setAccount] = useState("");
-  const [tossId, setTossId] = useState("");
   const [holder, setHolder] = useState("");
   // 총무가 나면 내 정보의 받을 계좌를 미리 채운다. 총무를 다른 사람으로 바꾸면 비운다.
   const { me } = useMe();
   const [prefilled, setPrefilled] = useState(false);
 
   function payoutInput() {
-    return { bank, account_number: account, account_holder: holder, toss_id: tossId };
+    return { bank, account_number: account, account_holder: holder };
   }
 
   function fillLeaderPayout(next: string) {
     const mine = me?.user.payout;
-    const empty = !bank.trim() && !account.trim() && !holder.trim() && !tossId.trim();
+    const empty = !bank.trim() && !account.trim() && !holder.trim();
     if (next === meName && mine && empty) {
       setBank(mine.bank ?? "");
       setAccount(mine.account_number ?? "");
       setHolder(mine.account_holder ?? "");
-      setTossId(mine.toss_id ?? "");
       setPrefilled(true);
     } else if (next !== meName && prefilled) {
       setBank("");
       setAccount("");
       setHolder("");
-      setTossId("");
       setPrefilled(false);
     }
   }
@@ -383,22 +380,6 @@ export default function NewTrip() {
             </Field>
             <Field label="예금주" error={errors.holder}>
               <input className={inputClass} value={holder} aria-invalid={Boolean(errors.holder)} onChange={(e) => setHolder(e.target.value)} />
-            </Field>
-            <Field
-              label="토스 아이디 (선택)"
-              hint="토스 앱의 내 토스아이디예요. 넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요."
-              error={errors.toss}
-            >
-              <input
-                className={inputClass}
-                value={tossId}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-invalid={Boolean(errors.toss)}
-                onChange={(e) => setTossId(e.target.value)}
-                placeholder="@아이디 또는 toss.me/아이디"
-              />
             </Field>
           </>
         )}

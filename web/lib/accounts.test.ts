@@ -164,11 +164,11 @@ describe("fake: 계정", () => {
   });
 });
 
-describe("받을 계좌와 토스 아이디", () => {
+describe("받을 계좌", () => {
   it("http: PATCH payout으로 보내요", async () => {
     const fetchMock = vi.fn(async () => json(200, {}));
     const api = createHttpApi("http://x", fetchMock as unknown as typeof fetch);
-    const payout = { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원", toss_id: "jiwon" };
+    const payout = { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원" };
     await api.updatePayout("t", "k", payout);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://x/api/trips/t/payout");
@@ -176,20 +176,18 @@ describe("받을 계좌와 토스 아이디", () => {
     expect(JSON.parse(init.body as string)).toEqual(payout);
   });
 
-  it("fake: 토스 아이디가 있으면 송금에 toss_me가 붙고 고칠 수 있어요", async () => {
+  it("fake: 받을 계좌는 은행·계좌번호·예금주만 저장하고 고칠 수 있어요", async () => {
     const api = createFakeApi(memoryStore(), { delayMs: 0 });
+    // 예전 화면이 보내던 다른 값이 와도 저장하지 않는다.
     const t = await api.createTrip({ ...body, payout: { ...body.payout!, toss_id: "@jiwon" } });
     let v = await api.getTrip(t.trip_id, t.admin_token);
-    expect(v.trip.payout?.toss_id).toBe("jiwon");
+    expect(v.trip.payout).toEqual(body.payout);
     v = await api.addExpense(t.trip_id, t.admin_token, { merchant_name: "숙소", amount: 90000, payer_member_id: v.trip.leader_member_id });
-    expect(v.transfers.every((x) => x.pay_links?.toss_me === "https://toss.me/jiwon")).toBe(true);
+    expect(v.transfers.every((x) => x.pay?.copy_text.startsWith("카카오뱅크 3333012345678"))).toBe(true);
+    expect(v.transfers.every((x) => x.pay?.toss_me === undefined && x.pay_links?.toss_me === undefined)).toBe(true);
 
-    v = await api.updatePayout(t.trip_id, t.admin_token, { bank: "토스뱅크", account_number: "1000-1234-5678", account_holder: "김지원", toss_id: null });
-    expect(v.trip.payout).toMatchObject({ bank: "토스뱅크", toss_id: null });
-    expect(v.transfers[0].pay_links?.toss_me).toBeNull();
+    v = await api.updatePayout(t.trip_id, t.admin_token, { bank: "토스뱅크", account_number: "1000-1234-5678", account_holder: "김지원" });
+    expect(v.trip.payout).toMatchObject({ bank: "토스뱅크", account_number: "1000-1234-5678" });
     await expect(api.updatePayout(t.trip_id, t.share_token, v.trip.payout!)).rejects.toMatchObject({ status: 403 });
-    await expect(
-      api.updatePayout(t.trip_id, t.admin_token, { ...v.trip.payout!, toss_id: "아이디 공백" }),
-    ).rejects.toMatchObject({ status: 422 });
   });
 });

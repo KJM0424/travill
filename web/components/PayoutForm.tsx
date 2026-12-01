@@ -7,7 +7,7 @@ import { payoutErrors, toPayout, type PayoutErrors } from "@/lib/payout";
 import { Button, Field, inputClass } from "./ui";
 
 /**
- * 받을 계좌 입력(은행, 계좌번호, 예금주, 토스 아이디). 계좌번호를 적으면 은행과 예금주가 필수다.
+ * 받을 계좌 입력(은행, 계좌번호, 예금주). 셋 모두 필수다.
  * onSave는 실패하면 그 이유를, 성공하면 null을 돌려준다. 이유는 저장 버튼 위에 남는다.
  */
 export default function PayoutForm({
@@ -24,7 +24,6 @@ export default function PayoutForm({
   const [bank, setBank] = useState(initial?.bank ?? "");
   const [account, setAccount] = useState(initial?.account_number ?? "");
   const [holder, setHolder] = useState(initial?.account_holder ?? "");
-  const [tossId, setTossId] = useState(initial?.toss_id ?? "");
   const [errors, setErrors] = useState<PayoutErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,7 +36,7 @@ export default function PayoutForm({
 
   async function save() {
     if (busy) return;
-    const input = { bank, account_number: account, account_holder: holder, toss_id: tossId };
+    const input = { bank, account_number: account, account_holder: holder };
     const found = payoutErrors(input, { required: true });
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -77,18 +76,6 @@ export default function PayoutForm({
       </Field>
       <Field label="예금주" error={errors.holder}>
         <input className={inputClass} value={holder} aria-invalid={Boolean(errors.holder)} onChange={edit(setHolder)} />
-      </Field>
-      <Field label="토스 아이디 (선택)" hint="넣어 두면 친구가 메시지에서 눌러 바로 토스로 보낼 수 있어요." error={errors.toss}>
-        <input
-          className={inputClass}
-          value={tossId}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-invalid={Boolean(errors.toss)}
-          onChange={edit(setTossId)}
-          placeholder="@아이디 또는 toss.me/아이디"
-        />
       </Field>
       {note && <p className="text-[14px] text-ink-3">{note}</p>}
       {serverError && (

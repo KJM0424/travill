@@ -198,32 +198,7 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                       "받는 분께 계좌를 물어봐 주세요."
                     )}
                   </p>
-                  {t.pay_links?.toss_me && !t.sent_at && (
-                    <>
-                      <a
-                        href={t.pay_links.toss_me}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white active:bg-accent-press"
-                      >
-                        토스로 보내기
-                      </a>
-                      <div className="mt-1 flex items-center justify-between gap-3">
-                        <p className="text-[14px] text-ink-2">
-                          보낼 금액 <span className="font-semibold tabular-nums text-ink">{won(t.amount)}</span>
-                        </p>
-                        <CopyButton
-                          variant="plain"
-                          className="min-h-11 px-2 text-[14px]"
-                          text={String(t.amount)}
-                          label="금액 복사"
-                          done="금액을 복사했어요. 토스에 붙여 넣어 주세요."
-                          toast={toast}
-                        />
-                      </div>
-                    </>
-                  )}
-                  {!t.pay_links?.toss_me && touch && t.pay_links?.toss && !t.sent_at && (
+                  {touch && t.pay_links?.toss && !t.sent_at && (
                     <>
                       <a
                         href={t.pay_links.toss}
@@ -253,7 +228,7 @@ function MyPage({ ctx, me, onChangeMe }: { ctx: TripCtx; me: string; onChangeMe?
                       </div>
                     ) : (
                       <Button
-                        variant={t.pay_links?.toss_me || (touch && t.pay_links?.toss) ? "secondary" : "primary"}
+                        variant={touch && t.pay_links?.toss ? "secondary" : "primary"}
                         className="mt-2 w-full"
                         busy={busy === t.id}
                         onClick={() => markSent(t.id!, true)}
@@ -387,7 +362,8 @@ function MyPayout({ ctx, me, receiving }: { ctx: TripCtx; me: string; receiving:
   }
   const note = session ? "다음 여행에도 이 계좌를 쓸게요." : undefined;
 
-  if (!payout) {
+  // 계좌번호가 없으면(예전에 다른 방법만 넣었던 경우 포함) 아직 계좌가 없는 것으로 본다.
+  if (!payout?.account_number) {
     if (receiving <= 0) return null;
     return (
       <section className="mt-6 rounded-xl bg-accent-soft px-4 py-4" aria-labelledby="my-payout-title">
@@ -400,13 +376,13 @@ function MyPayout({ ctx, me, receiving }: { ctx: TripCtx; me: string; receiving:
       </section>
     );
   }
-  const tail = payout.account_number ? payout.account_number.replace(/\D/g, "").slice(-4) : null;
+  const tail = (payout.account_number ?? "").replace(/\D/g, "").slice(-4);
   return (
     <div className="mt-4 flex min-h-11 items-center justify-between gap-3 text-[15px]">
       <p className="text-ink-2">
         받을 계좌{" "}
         <span className="font-semibold text-ink">
-          {tail ? `${payout.bank ?? ""} ${tail}`.trim() : `토스 @${payout.toss_id}`}
+          {`${payout.bank ?? ""} ${tail}`.trim()}
         </span>
       </p>
       <button type="button" onClick={() => setEditing(true)} className="-mr-2 min-h-11 px-2 font-semibold text-accent">
