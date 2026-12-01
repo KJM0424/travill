@@ -115,21 +115,13 @@ function SettleTab({ ctx }: { ctx: TripCtx }) {
   async function askByMessage(t: (typeof view.transfers)[number]) {
     const ask = `${name.get(t.from_member_id)}님, '${view.trip.name}' 정산에서 ${name.get(t.to_member_id)}에게 ${won(t.amount)}을 보내 주세요.`;
     const friendUrl = shareToken ? tripUrl(tripId, shareToken) : null;
-    // 카카오톡에서는 https 주소만 눌리므로 토스 주소를 먼저 둔다.
     const pay = t.pay;
-    const tossMe = pay?.toss_me ?? t.pay_links?.toss_me;
     // 메시지에는 받는 사람이 넣은 모양(하이픈 포함)으로 적는다.
     const number = view.members.find((m) => m.id === t.to_member_id)?.payout?.account_number ?? pay?.account_number;
     const account = number && `${pay?.bank ?? ""} ${number}`.trim() + (pay?.account_holder ? ` (${pay.account_holder})` : "");
-    const text =
-      account || tossMe
-        ? [
-            ask,
-            ...(account ? [account] : []),
-            ...(tossMe ? [`토스로 보내기: ${tossMe}`] : []),
-            ...(friendUrl ? [`내역 보기: ${friendUrl}`] : []),
-          ].join("\n")
-        : messageWithLink(ask, friendUrl);
+    const text = account
+      ? [ask, account, ...(friendUrl ? [`내역 보기: ${friendUrl}`] : [])].join("\n")
+      : messageWithLink(ask, friendUrl);
     const result = await shareOrCopy(text);
     if (result === "copied") toast("요청 메시지를 복사했어요. 카카오톡에 붙여 넣어 주세요.");
     if (result === "failed") toast("복사하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
@@ -699,7 +691,7 @@ function InviteSheet({
   );
 }
 
-/** 받을 계좌(총무): 보고 고친다. 토스 아이디가 있으면 친구 메시지에 토스 주소가 붙는다. */
+/** 받을 계좌(총무): 보고 고친다. */
 function PayoutSection({ ctx }: { ctx: TripCtx }) {
   const payout = ctx.view.trip.payout;
   const [editing, setEditing] = useState(false);
@@ -707,7 +699,6 @@ function PayoutSection({ ctx }: { ctx: TripCtx }) {
     ["은행", payout?.bank],
     ["계좌번호", payout?.account_number],
     ["예금주", payout?.account_holder],
-    ["토스 아이디", payout?.toss_id ? `@${payout.toss_id}` : null],
   ];
   return (
     <section className="mt-10" aria-labelledby="payout-title">
@@ -727,14 +718,6 @@ function PayoutSection({ ctx }: { ctx: TripCtx }) {
           </div>
         ))}
       </dl>
-      {!payout?.toss_id && (
-        <p className="mt-2 text-[14px] text-ink-2">
-          토스 아이디를 넣으면 친구가 바로 토스로 보낼 수 있어요.{" "}
-          <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center font-semibold text-accent">
-            넣기
-          </button>
-        </p>
-      )}
       {editing && <PayoutSheet ctx={ctx} onClose={() => setEditing(false)} />}
     </section>
   );

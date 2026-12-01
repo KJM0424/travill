@@ -9,7 +9,7 @@ export interface Payout {
   bank: string | null;
   account_number: string | null;
   account_holder: string | null;
-  /** 토스 아이디(선택). 있으면 송금에 https://toss.me/{id} 주소가 붙는다. */
+  /** 예전 서버가 보낼 수 있는 값. 화면은 읽지도 보내지도 않는다. */
   toss_id?: string | null;
 }
 
@@ -47,7 +47,8 @@ export interface Pay {
   /** 숫자만 */
   account_number: string | null;
   account_holder: string | null;
-  toss_me: string | null;
+  /** 예전 서버가 보낼 수 있는 값. 화면은 읽지 않는다. */
+  toss_me?: string | null;
   /** "{은행} {계좌번호} {금액}원" 또는 "{금액}원" */
   copy_text: string;
 }
@@ -216,7 +217,7 @@ export interface Api {
   markSent(tripId: string, token: string, transferId: string, sent: boolean): Promise<TripView>;
   /** 친구 토큰을 새로 만든다. 예전 친구 링크는 막힌다. */
   rotateShareToken(tripId: string, token: string): Promise<{ share_token: string }>;
-  /** 받을 계좌(은행, 계좌번호, 예금주, 토스 아이디)를 통째로 바꾼다. */
+  /** 받을 계좌(은행, 계좌번호, 예금주)를 통째로 바꾼다. */
   updatePayout(tripId: string, token: string, payout: Payout): Promise<TripView>;
   /** 일행 한 명의 받을 계좌를 바꾼다(null이면 지운다). 총무와 일행 모두 할 수 있다. */
   setMemberPayout(tripId: string, token: string, memberId: string, payout: Payout | null): Promise<TripView>;

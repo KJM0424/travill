@@ -172,16 +172,10 @@ function SendSheet({
       </dl>
       <p className="mt-3 text-[14px] text-ink-3">토스나 은행 앱을 열면 복사한 계좌로 바로 보낼 수 있어요.</p>
       <div className="mt-4 flex flex-col gap-2 pb-2">
-        {pay.toss_me ? (
-          <a href={pay.toss_me} target="_blank" rel="noopener noreferrer" className={`${appLink} bg-accent text-white active:bg-accent-press`}>
+        {touch && (
+          <a href={APP_LINKS.toss} className={`${appLink} bg-accent text-white active:bg-accent-press`}>
             토스 열기
           </a>
-        ) : (
-          touch && (
-            <a href={APP_LINKS.toss} className={`${appLink} bg-accent text-white active:bg-accent-press`}>
-              토스 열기
-            </a>
-          )
         )}
         {touch && (
           <a href={APP_LINKS.kakaobank} className={`${appLink} bg-surface text-ink active:bg-line`}>

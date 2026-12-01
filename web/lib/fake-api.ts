@@ -31,7 +31,6 @@ import {
   sortExpenses,
 } from "./settle";
 import { getSession, setSession } from "./session";
-import { cleanTossId, tossMeUrl } from "./toss";
 import { PAYOUT_INCOMPLETE } from "./payout";
 
 interface StoredTransfer {
@@ -180,9 +179,8 @@ function inTrip(trip: StoredTrip, paidAt: string | null): boolean {
 }
 
 function cleanPayout(input: Payout | null | undefined): Payout | null {
-  if (!input || !(input.bank || input.account_number || input.account_holder || input.toss_id)) return null;
-  const tossId = input.toss_id ? cleanTossId(input.toss_id) : "";
-  if (tossId === null) fail(422, "INVALID_REQUEST", "토스 아이디는 영문, 숫자, 점, 밑줄로 적어 주세요.");
+  // 받을 계좌는 은행, 계좌번호, 예금주만 받는다. 다른 값이 와도 저장하지 않는다.
+  if (!input || !(input.bank || input.account_number || input.account_holder)) return null;
   // 계좌번호를 적었다면 은행과 예금주도 있어야 한다(백엔드와 같은 규칙).
   if (input.account_number?.trim() && (!input.bank?.trim() || !input.account_holder?.trim()))
     fail(422, "INVALID_REQUEST", PAYOUT_INCOMPLETE);
@@ -190,7 +188,6 @@ function cleanPayout(input: Payout | null | undefined): Payout | null {
     bank: input.bank?.trim() || null,
     account_number: input.account_number ? cleanAccountNumber(input.account_number) : null,
     account_holder: input.account_holder?.trim() || null,
-    toss_id: tossId || null,
   };
 }
 
@@ -211,15 +208,13 @@ function withMemberPayout(trip: StoredTrip, memberId: string, payout: Payout | n
 }
 
 function payFor(amount: number, payout: Payout | null): Pay | null {
-  if (!payout || !(payout.account_number || payout.toss_id)) return null;
-  const digits = payout.account_number?.replace(/\D/g, "") || null;
-  const tossMe = payout.toss_id ? tossMeUrl(payout.toss_id) : null;
+  const digits = payout?.account_number?.replace(/\D/g, "");
+  if (!payout || !digits) return null;
   return {
     bank: payout.bank,
     account_number: digits,
     account_holder: payout.account_holder,
-    toss_me: tossMe,
-    copy_text: digits ? `${payout.bank ? `${payout.bank} ` : ""}${digits} ${amount}원` : `${amount}원`,
+    copy_text: `${payout.bank ? `${payout.bank} ` : ""}${digits} ${amount}원`,
   };
 }
 
@@ -269,7 +264,6 @@ function view(trip: StoredTrip, role: Role, uid: string | null = null): TripView
       ),
       pay_links: {
         toss: tossLink(t.amount, memberPayout(trip, t.to_member_id)),
-        toss_me: memberPayout(trip, t.to_member_id)?.toss_id ? tossMeUrl(memberPayout(trip, t.to_member_id)!.toss_id!) : null,
       },
       pay: payFor(t.amount, memberPayout(trip, t.to_member_id)),
     })),

@@ -9,7 +9,7 @@ const body: CreateTripRequest = {
   end_date: "2026-11-22",
   members: ["지원", "민수", "하늘"],
   leader: "지원",
-  payout: { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원", toss_id: "jiwon" },
+  payout: { bank: "카카오뱅크", account_number: "3333-01-2345678", account_holder: "김지원" },
 };
 
 let api: Api;
@@ -33,7 +33,7 @@ describe("사람마다 받을 계좌", () => {
     const t = await api.createTrip(body);
     let v = await api.getTrip(t.trip_id, t.share_token);
     const [jiwon, minsu, haneul] = v.members;
-    expect(jiwon.payout?.toss_id).toBe("jiwon");
+    expect(jiwon.payout?.bank).toBe("카카오뱅크");
     expect(minsu.payout).toBeNull();
     // 민수가 다 내고 하늘은 지원에게도 민수에게도 보내야 하는 상황
     await api.addExpense(t.trip_id, t.admin_token, { merchant_name: "숙소", amount: 90000, payer_member_id: minsu.id });
@@ -45,19 +45,17 @@ describe("사람마다 받을 계좌", () => {
       bank: "토스뱅크",
       account_number: "1000-1234-5678",
       account_holder: "이민수",
-      toss_id: null,
     });
     const paid = v.transfers.find((x) => x.to_member_id === minsu.id)!;
     expect(paid.pay).toEqual({
       bank: "토스뱅크",
       account_number: "100012345678",
       account_holder: "이민수",
-      toss_me: null,
       copy_text: `토스뱅크 100012345678 ${paid.amount}원`,
     });
     expect(paid.message).toContain("토스뱅크 1000-1234-5678");
     const toLeader = v.transfers.find((x) => x.to_member_id === jiwon.id)!;
-    expect(toLeader.pay?.toss_me).toBe("https://toss.me/jiwon");
+    expect(toLeader.pay?.copy_text).toBe(`카카오뱅크 3333012345678 ${toLeader.amount}원`);
 
     // 총무 일행의 계좌를 바꾸면 trip.payout도 같아요
     v = await api.setMemberPayout(t.trip_id, t.admin_token, jiwon.id, null);
@@ -92,8 +90,8 @@ describe("받을 계좌 규칙", () => {
     await expect(
       api.setMemberPayout(t.trip_id, t.share_token, v.members[1].id, { bank: null, account_number: "1000-1234-5678", account_holder: null }),
     ).rejects.toMatchObject({ status: 422, message: "계좌번호를 적었다면 은행과 예금주도 적어 주세요." });
-    // 토스 아이디만은 된다
+    // 은행·계좌번호·예금주 말고 다른 값만 오면 계좌가 없는 것으로 본다
     const ok = await api.setMemberPayout(t.trip_id, t.share_token, v.members[1].id, { bank: null, account_number: null, account_holder: null, toss_id: "minsu" });
-    expect(ok.members[1].payout?.toss_id).toBe("minsu");
+    expect(ok.members[1].payout).toBeNull();
   });
 });
