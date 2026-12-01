@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import type { Payout } from "@/lib/api";
-import { BANKS } from "@/lib/banks";
+import { matchBank } from "@/lib/banks";
+import BankSelect from "./BankSelect";
 import { payoutErrors, toPayout, type PayoutErrors } from "@/lib/payout";
 import { Button, Field, inputClass } from "./ui";
 
@@ -21,7 +22,8 @@ export default function PayoutForm({
   onSave: (payout: Payout) => Promise<string | null>;
   note?: string;
 }) {
-  const [bank, setBank] = useState(initial?.bank ?? "");
+  // 예전에 자유롭게 적은 은행 이름은 목록의 이름으로 맞춰 둔다(못 맞추면 그대로, 기타로 보인다).
+  const [bank, setBank] = useState(matchBank(initial?.bank)?.name ?? initial?.bank ?? "");
   const [account, setAccount] = useState(initial?.account_number ?? "");
   const [holder, setHolder] = useState(initial?.account_holder ?? "");
   const [errors, setErrors] = useState<PayoutErrors>({});
@@ -50,19 +52,14 @@ export default function PayoutForm({
   return (
     <div className="flex flex-col gap-4">
       <Field label="은행" error={errors.bank}>
-        <input
-          className={inputClass}
-          list="payout-banks"
+        <BankSelect
           value={bank}
-          aria-invalid={Boolean(errors.bank)}
-          onChange={edit(setBank)}
-          placeholder="예: 카카오뱅크"
+          invalid={Boolean(errors.bank)}
+          onChange={(v) => {
+            setBank(v);
+            setServerError(null);
+          }}
         />
-        <datalist id="payout-banks">
-          {BANKS.map((b) => (
-            <option key={b} value={b} />
-          ))}
-        </datalist>
       </Field>
       <Field label="계좌번호" error={errors.account}>
         <input
