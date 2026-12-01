@@ -62,7 +62,7 @@ def clean_display_name(name: str) -> str:
 def user_out(user: User, payout: dict | None = None) -> UserOut:
     """응답용 계정."""
     return UserOut(
-        id=user.id, email=user.email, display_name=user.display_name, payout=PayoutOut(**payout) if payout else None
+        id=user.id, email=user.email, display_name=user.display_name, payout=PayoutOut(**p) if (p := service.account_only(payout)) else None
     )
 
 

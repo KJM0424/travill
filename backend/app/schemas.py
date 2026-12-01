@@ -16,7 +16,6 @@ class PayoutIn(_Request):
     bank: str | None = None
     account_number: str | None = None
     account_holder: str | None = None
-    toss_id: str | None = None
 
 
 class CreateTripRequest(_Request):
@@ -73,7 +72,6 @@ class PayoutOut(BaseModel):
     bank: str | None = None
     account_number: str | None = None
     account_holder: str | None = None
-    toss_id: str | None = None
 
 
 class MemberPayoutOut(PayoutOut):
@@ -107,7 +105,7 @@ class PayOut(BaseModel):
     bank: str | None
     account_number: str | None
     account_holder: str | None
-    toss_me: str | None
+    toss_me: str | None = None  # 토스 아이디(toss.me)는 2024년 8월 1일 종료된 서비스라 늘 null
     copy_text: str
     updated_at: str | None = None
 

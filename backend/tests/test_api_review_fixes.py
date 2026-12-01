@@ -25,7 +25,7 @@ def signup(client, email, name):
         {"account_number": "1234-56-7890123"},
         {"bank": "테스트은행", "account_number": "1234-56-7890123"},
         {"account_number": "1234-56-7890123", "account_holder": "홍가람"},
-        {"account_number": "1234-56-7890123", "toss_id": "garam"},
+        {"account_number": "1234-56-7890123", "toss_id": "garam"},  # 토스 아이디는 버려지므로 계좌번호만 남는다
     ],
 )
 def test_account_number_needs_bank_and_holder_everywhere(client, payout):
@@ -45,7 +45,7 @@ def test_account_number_needs_bank_and_holder_everywhere(client, payout):
 
 
 @pytest.mark.parametrize("payout", [{"toss_id": "garam"}, {}, {"bank": "테스트은행"}, TRIP["payout"]])
-def test_toss_only_full_and_empty_payouts_are_fine(client, payout):
+def test_full_and_empty_payouts_are_fine(client, payout):
     assert client.post("/api/trips", json={**TRIP, "payout": payout}).status_code == 201
     trip_id, admin, _ = new_trip(client)
     assert client.patch(f"/api/trips/{trip_id}/payout", headers=admin, json=payout).status_code == 200
@@ -70,9 +70,10 @@ def test_copy_text_keeps_account_number_without_bank(client):
     assert pay["account_number"] == "1234567890123"
 
 
-def test_copy_text_full_and_toss_only(client):
+def test_copy_text_full_and_old_toss_only(client):
     assert _finalized_to_leader(client, TRIP["payout"])["transfers"][0]["pay"]["copy_text"] == "테스트은행 1234567890123 10000원"
-    assert _finalized_to_leader(client, {"toss_id": "garam"})["transfers"][0]["pay"]["copy_text"] == "10000원"
+    # 예전에 저장된 토스 아이디만 있는 계좌는 받을 계좌가 없는 것과 같다.
+    assert _finalized_to_leader(client, {"toss_id": "garam"})["transfers"][0]["pay"] is None
 
 
 @pytest.mark.parametrize(
@@ -80,12 +81,13 @@ def test_copy_text_full_and_toss_only(client):
     [
         ({"account_number": "1234567890"}, False),
         ({"bank": "테스트은행"}, False),
-        ({"bank": "테스트은행", "account_number": "1234567890"}, True),
-        ({"toss_id": "narae"}, True),
+        ({"bank": "테스트은행", "account_number": "1234567890"}, False),
+        ({"bank": "테스트은행", "account_number": "1234567890", "account_holder": "이나래"}, True),
+        ({"toss_id": "narae"}, False),
         (None, False),
     ],
 )
-def test_friend_has_payout_needs_bank_and_number_or_toss(client, payout, expected):
+def test_friend_has_payout_needs_bank_number_and_holder(client, payout, expected):
     a, _ = signup(client, "garam@example.com", "가람")
     _, b_id = signup(client, "narae@example.com", "나래")
     client.app.state.repo.set_profile_payout(b_id, payout)
@@ -133,7 +135,7 @@ def test_changing_bank_or_number_notifies(client, finalized):
     assert len(changed(client, c)) == 2
 
 
-def test_same_account_or_holder_or_toss_change_makes_no_notification(client, finalized):
+def test_same_account_or_holder_change_makes_no_notification(client, finalized):
     url, share, a, c = finalized
     client.put(url, headers=share, json=NARAE)
     client.put(url, headers=share, json=NARAE)
@@ -156,14 +158,14 @@ def test_add_friend_status_codes(client):
 def test_incomplete_member_payout_is_replaced_by_usable_default(client):
     a, _ = signup(client, "garam@example.com", "가람")
     b, b_id = signup(client, "narae@example.com", "나래")
-    client.put("/api/me/payout", headers=b, json={"toss_id": "narae"})
+    client.put("/api/me/payout", headers=b, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"})
     body = client.post("/api/trips", json=TRIP, headers=a).json()
     ids = member_ids(client, body["trip_id"], a)
     # 검사 전에 저장된 계좌번호만 있는 계좌
     client.app.state.repo.set_member_payout(body["trip_id"], ids["나래"], {"account_number": "1234567890"}, False)
     view = client.post(f"/api/trips/{body['trip_id']}/invites", headers=a,
                        json={"member_id": ids["나래"], "email": "narae@example.com"}).json()
-    assert {m["name"]: m["payout"] for m in view["members"]}["나래"]["toss_id"] == "narae"
+    assert {m["name"]: m["payout"] for m in view["members"]}["나래"]["account_number"] == "1000-00-785112"
 
 
 def test_unusable_default_is_filled_by_trip_payout(client):
@@ -173,5 +175,5 @@ def test_unusable_default_is_filled_by_trip_payout(client):
     body = client.post("/api/trips", json=TRIP, headers=a).json()
     ids = member_ids(client, body["trip_id"], a)
     client.post(f"/api/trips/{body['trip_id']}/invites", headers=a, json={"member_id": ids["나래"], "email": "narae@example.com"})
-    client.put(f"/api/trips/{body['trip_id']}/members/{ids['나래']}/payout", headers=b, json={"toss_id": "narae"})
-    assert client.get("/api/me", headers=b).json()["user"]["payout"]["toss_id"] == "narae"
+    client.put(f"/api/trips/{body['trip_id']}/members/{ids['나래']}/payout", headers=b, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"})
+    assert client.get("/api/me", headers=b).json()["user"]["payout"]["account_number"] == "1000-00-785112"

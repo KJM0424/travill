@@ -35,7 +35,7 @@ def test_add_list_remove_friends(client):
     a, _ = signup(client, "garam@example.com", "가람")
     b, b_id = signup(client, "narae@example.com", "나래")
     c, c_id = signup(client, "daon@example.com", "다온")
-    client.put("/api/me/payout", headers=c, json={"toss_id": "daon"})
+    client.put("/api/me/payout", headers=c, json={"bank": "테스트은행", "account_number": "1000-00-032936", "account_holder": "박다온"})
     assert client.get("/api/me/friends", headers=a).json() == []
     response = client.post("/api/me/friends", headers=a, json={"email": "NARAE@example.com"})
     assert response.status_code == 201
@@ -78,12 +78,12 @@ def test_create_trip_with_member_users(client):
     a, a_id = signup(client, "garam@example.com", "가람")
     b, b_id = signup(client, "narae@example.com", "나래")
     _, c_id = signup(client, "daon@example.com", "다온")
-    client.put("/api/me/payout", headers=b, json={"toss_id": "narae"})
+    client.put("/api/me/payout", headers=b, json={"bank": "테스트은행", "account_number": "1000-00-785112", "account_holder": "이나래"})
     client.post("/api/me/friends", headers=a, json={"email": "narae@example.com"})
     body = client.post("/api/trips", headers=a, json={**TRIP, "member_users": {"나래": b_id}}).json()
     view = client.get(f"/api/trips/{body['trip_id']}", headers=a).json()
     members = {m["name"]: m for m in view["members"]}
-    assert members["나래"]["linked"] is True and members["나래"]["payout"]["toss_id"] == "narae"
+    assert members["나래"]["linked"] is True and members["나래"]["payout"]["account_number"] == "1000-00-785112"
     assert members["다온"]["linked"] is False
     # 나래는 링크 없이 Bearer로 보고, 초대 알림을 받는다.
     assert client.get(f"/api/trips/{body['trip_id']}", headers=b).json()["my_member_id"] == members["나래"]["id"]
