@@ -6,7 +6,7 @@
 |---|---|
 | 배포 주소 | https://travill.vercel.app |
 | 백엔드 주소 | https://travill.onrender.com (`GET /health`). 무료 서버라 한동안 쓰지 않으면 첫 요청이 느리다 |
-| 시연 영상 | [`docs/demo/travill-demo.mp4`](docs/demo/travill-demo.mp4). 실제 배포 화면을 자동으로 조작해 녹화했다. 장면 순서는 [`docs/demo/script.md`](docs/demo/script.md) |
+| 시연 영상 | [`docs/demo/travill-demo.mp4`](docs/demo/travill-demo.mp4). 2분 22초. 실제 배포 화면을 자동으로 조작해 녹화하고 설명 글과 내레이션(합성 음성)을 넣었다. 소리 없는 세로 영상은 [`travill-demo-silent.mp4`](docs/demo/travill-demo-silent.mp4). 장면 순서와 내레이션은 [`docs/demo/script.md`](docs/demo/script.md) |
 | 발표 자료 | [`docs/presentation/travill-발표.pdf`](docs/presentation/travill-발표.pdf) (HTML은 [`docs/presentation/index.html`](docs/presentation/index.html)) |
 | 문서 | 기획 [`PRD.md`](PRD.md) · DB [`db.md`](db.md) · 설계 [`docs/design.md`](docs/design.md), [`docs/design-accounts.md`](docs/design-accounts.md) · 안정성 시연 [`docs/stability.md`](docs/stability.md) · AI 활용 기록 [`docs/ai-log.md`](docs/ai-log.md) · 프롬프트 [`prompts/`](prompts/) · 위임 로그 [`docs/위임로그/김재민.md`](docs/위임로그/김재민.md) · 사용 검토 [`docs/review-first-look.md`](docs/review-first-look.md) |
 
