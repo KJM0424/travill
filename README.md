@@ -207,7 +207,7 @@ cd web && npm test                         # vitest
 cd web && npm run build
 ```
 
-2026-12-01 이 저장소에서 백엔드 pytest 354개가 통과했다(`live` 1개는 건너뜀). 화면 vitest는 69개가 통과했다.
+2026-12-01 이 저장소에서 백엔드 pytest 348개가 통과했다(`live` 1개는 건너뜀). 화면 vitest는 67개가 통과했다.
 
 ### 측정
 
